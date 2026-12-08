@@ -1,0 +1,19 @@
+# docker compose up -d
+# Put MAP_PASSWORD=... in a .env file next to this one (it's gitignored).
+services:
+  sussy-map:
+    build: .
+    restart: unless-stopped
+    ports:
+      # Only on localhost: put a reverse proxy with HTTPS in front, and set
+      # COOKIE_SECURE=1 there. For a quick LAN test, use "3000:3000" instead.
+      - "127.0.0.1:3000:3000"
+    environment:
+      MAP_PASSWORD: ${MAP_PASSWORD:?set MAP_PASSWORD in .env}
+      COOKIE_SECURE: ${COOKIE_SECURE:-0}
+      TRUST_PROXY: ${TRUST_PROXY:-0}
+    volumes:
+      - data:/data
+
+volumes:
+  data:

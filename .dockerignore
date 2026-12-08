@@ -1,0 +1,8 @@
+node_modules
+result
+result-*
+data
+.git
+.env
+*.md
+flake.*

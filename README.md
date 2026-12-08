@@ -58,6 +58,24 @@ On first start it creates `/var/lib/secrets/sussy-map.env` with a random
 downloads the building data. Nicknames and notes live in
 `/var/lib/private/sussy-map/edits.json`. Back that file up.
 
+## Docker
+
+```bash
+echo 'MAP_PASSWORD=pick-something' > .env
+docker compose up -d          # http://localhost:3000
+```
+
+Or without compose:
+
+```bash
+docker build -t sussy-map .
+docker run -d -p 3000:3000 -v sussy-map-data:/data -e MAP_PASSWORD=... sussy-map
+```
+
+The container runs as the unprivileged `node` user. Building data, nicknames
+and notes live in the `/data` volume; the building data is downloaded on first
+start. Behind an HTTPS proxy, also set `COOKIE_SECURE=1` and `TRUST_PROXY=1`.
+
 ## Hosting elsewhere
 
 Any host that runs Node with a persistent disk works. Put it behind HTTPS and set

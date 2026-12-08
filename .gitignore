@@ -4,3 +4,4 @@ result-*
 # Runtime data: building data is downloaded by `npm run import`, and
 # edits.json holds everyone's nicknames and notes. Neither belongs in git.
 data/
+.env
