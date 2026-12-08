@@ -14,7 +14,10 @@
   <aside id="sidebar">
     <header>
       <h1>a sussy baka's guide to yale</h1>
-      <form method="post" action="/logout"><button class="btn dim">[log out]</button></form>
+      <form method="post" action="/logout">
+        <button id="openPeople" type="button" class="btn dim" hidden>[people]</button>
+        <button class="btn dim">[log out]</button>
+      </form>
     </header>
     <label class="prompt"><span class="accent">&gt;</span>
       <input id="search" type="search" placeholder="search buildings, nicknames, notes" autocomplete="off">
@@ -59,6 +62,19 @@
       <summary>official description</summary>
       <div id="pDesc"></div>
     </details>
+  </section>
+
+  <section id="people" hidden>
+    <button id="closePeople" class="btn dim close" aria-label="Close">[x]</button>
+    <h2>people</h2>
+    <p class="muted small">yale accounts that can sign in. admins can change this list.</p>
+    <div class="row prompt">
+      <span class="accent">&gt;</span>
+      <input id="newPerson" type="email" placeholder="netid@yale.edu" autocomplete="off">
+      <button id="addPerson" class="btn">[add]</button>
+    </div>
+    <p id="peopleStatus" class="muted small"></p>
+    <ul id="peopleList"></ul>
   </section>
 
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"

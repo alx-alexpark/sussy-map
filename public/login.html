@@ -8,14 +8,21 @@
   <link rel="stylesheet" href="/login.css">
 </head>
 <body>
-  <form method="post" action="/login">
-    <label for="pw">password</label>
-    <input id="pw" type="password" name="password" autocomplete="current-password" autofocus required>
-  </form>
+  <main>
+    <!--password-->
+    <form method="post" action="/login">
+      <label for="pw">password</label>
+      <input id="pw" type="password" name="password" autocomplete="current-password" autofocus required>
+    </form>
+    <!--/password-->
+    <!--google-->
+    <a class="signin" href="/auth/google">[sign in]</a>
+    <!--/google-->
+  </main>
   <script>
     // No words on failure, just a shake.
     if (new URLSearchParams(location.search).has('e')) {
-      document.getElementById('pw').classList.add('nope');
+      document.querySelector('#pw, .signin').classList.add('nope');
       history.replaceState(null, '', '/login');
     }
   </script>

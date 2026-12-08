@@ -7,6 +7,8 @@
   "engines": { "node": ">=18" },
   "scripts": {
     "start": "node server.js",
-    "import": "node scripts/import-yale.mjs"
+    "import": "node scripts/import-yale.mjs",
+    "google-keys": "node scripts/google-keys.mjs",
+    "test": "node --test"
   }
 }

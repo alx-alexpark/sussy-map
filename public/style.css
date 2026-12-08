@@ -101,7 +101,7 @@ hr.dashed { border: 0; border-top: 1px dashed var(--faint); margin: 2px 0; width
 .leaflet-tooltip.nick-label { color: var(--accent); border-color: var(--faint); text-shadow: var(--glow); padding: 0 5px; }
 
 /* ---------- building panel ---------- */
-#panel {
+#panel, #people {
   position: absolute; top: 14px; right: 14px; z-index: 1000;
   width: min(400px, calc(100vw - 28px)); max-height: calc(100vh - 28px); overflow-y: auto;
   background: var(--bg); border: 1px solid var(--line); border-radius: 6px;
@@ -109,7 +109,14 @@ hr.dashed { border: 0; border-top: 1px dashed var(--faint); margin: 2px 0; width
   box-shadow: 0 10px 40px rgb(0 0 0 / .6);
   scrollbar-color: var(--faint) transparent;
 }
-#panel[hidden] { display: none; }
+#panel[hidden], #people[hidden] { display: none; }
+#people { z-index: 1001; }
+#people h2 { margin: 0 40px 4px 0; font-size: 16px; color: var(--accent); text-shadow: var(--glow); }
+#peopleList { list-style: none; margin: 6px 0 0; padding: 0; }
+#peopleList li { display: flex; gap: 10px; align-items: baseline; padding: 3px 0; overflow-wrap: anywhere; }
+#peopleList .email { flex: 1; }
+#peopleList .tag { color: var(--mid); font-size: 12px; }
+#sidebar header form .btn + .btn { margin-left: 8px; }
 .close { position: absolute; top: 12px; right: 14px; }
 #panel h2 { margin: 0 40px 0 0; font-size: 16px; color: var(--accent); text-shadow: var(--glow); }
 #pImage {

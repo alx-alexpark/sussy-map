@@ -4,7 +4,7 @@
 FROM node:24-alpine
 
 WORKDIR /app
-COPY package.json server.js docker-entrypoint.sh ./
+COPY package.json server.js google.js docker-entrypoint.sh ./
 COPY public ./public
 COPY scripts ./scripts
 
