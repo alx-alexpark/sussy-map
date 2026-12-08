@@ -34,7 +34,7 @@ Then open http://localhost:3000.
 
 ## Yale sign-in
 
-With `GOOGLE_CLIENT_ID` set, the login page also shows `[sign in]`. It goes
+With `GOOGLE_CLIENT_ID` set, the login page also shows `[sign in with CAS]`. It goes
 to Google with `hd=yale.edu`, and Google hands Yale accounts straight to Yale's
 CAS (NetID) page. The server then checks Google's signed ID token (signature,
 issuer, audience, expiry, nonce, `email_verified`, and `hd` = `yale.edu`).

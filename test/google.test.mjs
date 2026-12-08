@@ -113,7 +113,7 @@ test('server: sign in, allowlist, admin API, revocation', async t => {
 
   // Login page offers both.
   const login = await (await req('/login')).text();
-  assert.match(login, /href="\/auth\/google">\[sign in\]/);
+  assert.match(login, /href="\/auth\/google">\[sign in with CAS\]/);
   assert.match(login, /name="password"/);
 
   async function signIn(email, tweak = {}) {
