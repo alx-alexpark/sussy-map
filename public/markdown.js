@@ -4,6 +4,8 @@
 // - / * / 1. lists, > quotes, [links](https://…), bare URLs, --- rules.
 (function () {
   const esc = s => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  // For other places that hand text to something that takes HTML, like Leaflet tooltips.
+  window.escapeHtml = s => esc(String(s ?? '')).replace(/'/g, '&#39;');
   const safeUrl = u => /^(https?:\/\/|mailto:)/i.test(u) ? u : null;
 
   function inline(text) {

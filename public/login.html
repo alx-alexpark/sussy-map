@@ -11,12 +11,6 @@
   <main>
     <a class="signin" href="/auth/google">[sign in with CAS]</a>
   </main>
-  <script>
-    // No words on failure, just a shake.
-    if (new URLSearchParams(location.search).has('e')) {
-      document.querySelector('.signin').classList.add('nope');
-      history.replaceState(null, '', '/login');
-    }
-  </script>
+  <script src="/login.js"></script>
 </body>
 </html>

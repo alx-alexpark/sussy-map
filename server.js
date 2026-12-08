@@ -164,8 +164,34 @@ const MIME = {
   '.css': 'text/css; charset=utf-8', '.json': 'application/json', '.svg': 'image/svg+xml',
   '.png': 'image/png', '.ico': 'image/x-icon',
 };
+// Only our own scripts run: no inline script, no eval, nothing from elsewhere
+// except the pinned Leaflet. Nicknames and notes are escaped anyway; this is
+// the second line in case something slips through.
+const LEAFLET = 'https://unpkg.com/leaflet@1.9.4/dist/';
+const COMIC_MONO = 'https://cdn.jsdelivr.net/npm/comic-mono@0.0.1/';
+const CSP = [
+  "default-src 'self'",
+  `script-src 'self' ${LEAFLET}leaflet.js`,
+  `style-src 'self' ${LEAFLET}leaflet.css ${COMIC_MONO}`,
+  `font-src ${COMIC_MONO}`,
+  // Map tiles and Yale's building photos.
+  "img-src 'self' data: https:",
+  "connect-src 'self'",
+  "object-src 'none'",
+  "base-uri 'none'",
+  "form-action 'self'",
+  "frame-ancestors 'none'",
+].join('; ');
+const SECURITY_HEADERS = {
+  'X-Content-Type-Options': 'nosniff',
+  'Content-Security-Policy': CSP,
+  'X-Frame-Options': 'DENY',
+  // OpenStreetMap's tile servers want to see which site is asking.
+  'Referrer-Policy': 'strict-origin-when-cross-origin',
+  ...(PUBLIC_URL.startsWith('https://') && { 'Strict-Transport-Security': 'max-age=31536000' }),
+};
 function send(res, status, body, headers = {}) {
-  res.writeHead(status, { 'X-Content-Type-Options': 'nosniff', ...headers });
+  res.writeHead(status, { ...SECURITY_HEADERS, ...headers });
   res.end(body);
 }
 const escapeHtml = s => String(s).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
@@ -212,6 +238,7 @@ async function handle(req, res) {
 
   if (p === '/login' && isGet) return serveStatic(res, 'login.html');
   if (p === '/login.css') return serveStatic(res, 'login.css');
+  if (p === '/login.js') return serveStatic(res, 'login.js');
 
   // ---------- Yale sign-in through Google ----------
   if (p.startsWith('/auth/google')) {
@@ -235,7 +262,7 @@ async function handle(req, res) {
         .map(k => `<input type="hidden" name="${k}" value="${escapeHtml(form.get(k))}">`).join('');
       return page(res, 200, `<form id="f" method="post" action="/auth/google/finish">${fields}
 <noscript><button>[continue]</button></noscript></form>
-<script>document.getElementById('f').submit()</script>`);
+<script src="/login.js"></script>`);
     }
     // 3. Check the token against this browser's state and nonce.
     if (p === '/auth/google/finish' && req.method === 'POST') {
