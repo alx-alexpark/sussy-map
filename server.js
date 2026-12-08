@@ -1,5 +1,6 @@
-// Zero-dependency server: password and Yale (Google) login, static files, and
+// Zero-dependency server: Yale sign-in (CAS, through Google), static files, and
 // a JSON API for building nicknames and notes. Data lives in ./data/*.json.
+// Any Yale account can look; admins make people editors (users.json).
 import http from 'node:http';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -7,6 +8,7 @@ import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import * as google from './google.js';
 
+const ROLES = ['viewer', 'editor', 'admin'];
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC_DIR = path.join(ROOT, 'public');
 const DATA_DIR = process.env.DATA_DIR || path.join(ROOT, 'data');
@@ -16,49 +18,49 @@ const USERS_FILE = path.join(DATA_DIR, 'users.json');
 
 const PORT = Number(process.env.PORT || 3000);
 const HOST = process.env.HOST || undefined; // e.g. 127.0.0.1 behind a reverse proxy
-const PASSWORD = process.env.MAP_PASSWORD;
 const COOKIE_SECURE = process.env.COOKIE_SECURE === '1';
-// Set TRUST_PROXY=1 behind a reverse proxy (Caddy, nginx, Fly, Railway…) so the
-// login rate limit sees each visitor's IP instead of the proxy's.
-const TRUST_PROXY = process.env.TRUST_PROXY === '1';
 const SESSION_DAYS = 30;
 
-// Yale sign-in through Google: on when GOOGLE_CLIENT_ID is set.
+// Yale sign-in through Google.
 const GOOGLE_CLIENT_ID = process.env.GOOGLE_CLIENT_ID || '';
 const GOOGLE_DOMAIN = 'yale.edu';
 // Where people reach the site; the callback is PUBLIC_URL/auth/google/callback.
 const PUBLIC_URL = (process.env.PUBLIC_URL || `http://localhost:${PORT}`).replace(/\/+$/, '');
 const GOOGLE_REDIRECT = PUBLIC_URL + '/auth/google/callback';
-// Admins can always sign in and manage who else can. More can be added in the app.
+// Admins can always edit and manage who else can. More can be added in the app.
 const ADMIN_EMAILS = new Set((process.env.ADMIN_EMAILS ?? 'a.x.park@yale.edu')
   .split(/[\s,]+/).map(e => e.trim().toLowerCase()).filter(Boolean));
-const getGoogleKey = !GOOGLE_CLIENT_ID ? null
-  : process.env.GOOGLE_JWKS_FILE ? google.fileKeySource(process.env.GOOGLE_JWKS_FILE)
+const getGoogleKey = process.env.GOOGLE_JWKS_FILE ? google.fileKeySource(process.env.GOOGLE_JWKS_FILE)
   : google.httpKeySource();
 
-if (!PASSWORD && !GOOGLE_CLIENT_ID) {
-  console.error('Set MAP_PASSWORD to the shared password (and/or GOOGLE_CLIENT_ID for Yale sign-in), e.g.\n  MAP_PASSWORD=hunter2 npm start');
+if (!GOOGLE_CLIENT_ID) {
+  console.error('Set GOOGLE_CLIENT_ID to your Google OAuth client ID (see README), e.g.\n  GOOGLE_CLIENT_ID=123-abc.apps.googleusercontent.com npm start');
   process.exit(1);
 }
 
-// Sessions are stateless signed tokens, so they survive restarts.
-// Changing MAP_PASSWORD (or SESSION_SECRET) logs everyone out.
-const SECRET = process.env.SESSION_SECRET ||
-  (PASSWORD && crypto.createHash('sha256').update('session:' + PASSWORD).digest('hex'));
-if (!SECRET) {
-  console.error('Without MAP_PASSWORD, set SESSION_SECRET to a long random string (e.g. `openssl rand -hex 32`).');
-  process.exit(1);
+// Sessions are stateless signed tokens, so they survive restarts. The signing
+// secret is SESSION_SECRET, or one made once and kept in DATA_DIR/session-secret.
+// Changing it signs everyone out.
+async function sessionSecret() {
+  if (process.env.SESSION_SECRET) return process.env.SESSION_SECRET;
+  const file = path.join(DATA_DIR, 'session-secret');
+  try { return (await fs.readFile(file, 'utf8')).trim(); }
+  catch (e) { if (e.code !== 'ENOENT') throw e; }
+  await fs.mkdir(DATA_DIR, { recursive: true });
+  const secret = crypto.randomBytes(32).toString('hex');
+  await fs.writeFile(file, secret + '\n', { mode: 0o600, flag: 'wx' });
+  return secret;
 }
+const SECRET = await sessionSecret();
 const COOKIE = 'map_session';
 const OIDC_COOKIE = 'map_oidc';
 
 function sign(value) {
   return crypto.createHmac('sha256', SECRET).update(value).digest('base64url');
 }
-// A session is "exp.sig" (shared password) or "exp.email.sig" (Yale sign-in).
+// A session is "exp.email.sig".
 function makeToken(email) {
-  const exp = String(Date.now() + SESSION_DAYS * 864e5);
-  const body = email ? exp + '.' + Buffer.from(email).toString('base64url') : exp;
+  const body = String(Date.now() + SESSION_DAYS * 864e5) + '.' + Buffer.from(email).toString('base64url');
   return body + '.' + sign(body);
 }
 function safeEqual(a, b) {
@@ -66,18 +68,11 @@ function safeEqual(a, b) {
   const hb = crypto.createHash('sha256').update(String(b)).digest();
   return crypto.timingSafeEqual(ha, hb);
 }
-// Returns the session ({ email } or { email: null } for the password), or null.
+// Returns the session ({ email }), or null.
 function readToken(token) {
-  if (!token) return null;
-  const parts = token.split('.');
-  if (parts.length < 2 || parts.length > 3) return null;
-  const sig = parts.pop();
-  const body = parts.join('.');
-  if (!safeEqual(sig, sign(body)) || !(Number(parts[0]) > Date.now())) return null;
-  if (parts.length === 1) return PASSWORD ? { email: null } : null;
-  const email = Buffer.from(parts[1], 'base64url').toString('utf8');
-  // Removing someone from the list signs them out on their next request.
-  return GOOGLE_CLIENT_ID && isAllowed(email) ? { email } : null;
+  const [exp, email64, sig] = (token || '').split('.');
+  if (!sig || !safeEqual(sig, sign(`${exp}.${email64}`)) || !(Number(exp) > Date.now())) return null;
+  return { email: Buffer.from(email64, 'base64url').toString('utf8') };
 }
 function getCookie(req, name) {
   const header = req.headers.cookie || '';
@@ -103,19 +98,6 @@ function readOidcCookie(req) {
   return { state, nonce };
 }
 
-// Simple brute-force brake: 10 failed logins per IP per 15 minutes.
-const failures = new Map();
-function tooManyFailures(ip) {
-  const f = failures.get(ip);
-  if (!f || f.reset < Date.now()) return false;
-  return f.count >= 10;
-}
-function recordFailure(ip) {
-  const f = failures.get(ip);
-  if (!f || f.reset < Date.now()) failures.set(ip, { count: 1, reset: Date.now() + 15 * 60e3 });
-  else f.count++;
-}
-
 // ---------- data ----------
 async function readJson(file, fallback) {
   try { return JSON.parse(await fs.readFile(file, 'utf8')); }
@@ -123,14 +105,17 @@ async function readJson(file, fallback) {
 }
 let buildings = [];
 let edits = {};
-// Who may sign in with Yale: { "netid@yale.edu": { admin, addedBy, addedAt } }.
-// ADMIN_EMAILS are always allowed and always admins.
+// Everyone who has signed in, or been added by an admin:
+// { "netid@yale.edu": { role: "viewer" | "editor" | "admin", addedBy, addedAt, lastSignIn } }.
+// ADMIN_EMAILS are always admins.
 let users = {};
 async function loadData() {
   await fs.mkdir(DATA_DIR, { recursive: true });
   buildings = await readJson(BUILDINGS_FILE, []);
   edits = await readJson(EDITS_FILE, {});
   users = await readJson(USERS_FILE, {});
+  // Older lists were editors only, with an admin flag.
+  for (const u of Object.values(users)) if (!ROLES.includes(u.role)) { u.role = u.admin ? 'admin' : 'editor'; delete u.admin; }
   // Notes used to be a list of separate notes; those are dropped.
   for (const e of Object.values(edits)) if (typeof e.notes !== 'string') { e.notes = ''; e.notesUpdatedAt = ''; }
   console.log(`Loaded ${buildings.length} buildings, edits for ${Object.keys(edits).length}.`);
@@ -155,14 +140,17 @@ function saveUsers() {
   });
   return usersChain;
 }
-const isAdmin = email => !!email && (ADMIN_EMAILS.has(email) || users[email]?.admin === true);
-const isAllowed = email => !!email && (ADMIN_EMAILS.has(email) || Object.hasOwn(users, email));
+const roleOf = email => ADMIN_EMAILS.has(email) ? 'admin'
+  : Object.hasOwn(users, email || '') ? users[email].role : 'viewer';
+const isAdmin = email => roleOf(email) === 'admin';
+const canEdit = email => roleOf(email) !== 'viewer';
 const YALE_EMAIL = /^[a-z0-9._%+-]+@yale\.edu$/;
 function userList() {
   const all = new Set([...ADMIN_EMAILS, ...Object.keys(users)]);
   return [...all].sort().map(email => ({
-    email, admin: isAdmin(email), fixed: ADMIN_EMAILS.has(email),
+    email, role: roleOf(email), fixed: ADMIN_EMAILS.has(email),
     addedBy: users[email]?.addedBy || '', addedAt: users[email]?.addedAt || '',
+    lastSignIn: users[email]?.lastSignIn || '',
   }));
 }
 const buildingIds = () => new Set(buildings.map(b => String(b.id)));
@@ -188,12 +176,6 @@ function page(res, status, bodyHtml) {
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/comic-mono@0.0.1/index.css">
 <link rel="stylesheet" href="/login.css"></head><body>${bodyHtml}</body></html>`,
   { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
-}
-async function loginPage(res) {
-  let html = await fs.readFile(path.join(PUBLIC_DIR, 'login.html'), 'utf8');
-  if (!PASSWORD) html = html.replace(/<!--password-->[\s\S]*?<!--\/password-->/, '');
-  if (!GOOGLE_CLIENT_ID) html = html.replace(/<!--google-->[\s\S]*?<!--\/google-->/, '');
-  send(res, 200, html, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache' });
 }
 function json(res, status, obj) {
   send(res, status, JSON.stringify(obj), { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
@@ -226,28 +208,15 @@ async function serveStatic(res, rel) {
 async function handle(req, res) {
   const url = new URL(req.url, 'http://x');
   const p = url.pathname;
-  const ip = (TRUST_PROXY && String(req.headers['x-forwarded-for'] || '').split(',')[0].trim())
-    || req.socket.remoteAddress;
+  const isGet = req.method === 'GET' || req.method === 'HEAD';
 
-  if (p === '/login' && req.method === 'GET') return loginPage(res);
+  if (p === '/login' && isGet) return serveStatic(res, 'login.html');
   if (p === '/login.css') return serveStatic(res, 'login.css');
-  if (p === '/login' && req.method === 'POST') {
-    if (!PASSWORD) return send(res, 302, '', { Location: '/login' });
-    if (tooManyFailures(ip)) return send(res, 302, '', { Location: '/login?e=locked' });
-    const form = new URLSearchParams(await readBody(req, 4096));
-    if (safeEqual(form.get('password') || '', PASSWORD)) {
-      failures.delete(ip);
-      return send(res, 302, '', { Location: '/', 'Set-Cookie': sessionCookie(makeToken(), SESSION_DAYS * 86400) });
-    }
-    recordFailure(ip);
-    return send(res, 302, '', { Location: '/login?e=wrong' });
-  }
 
   // ---------- Yale sign-in through Google ----------
   if (p.startsWith('/auth/google')) {
-    if (!GOOGLE_CLIENT_ID) return send(res, 404, 'Not found');
     // 1. Off to Google (and from there straight to Yale CAS).
-    if (p === '/auth/google' && req.method === 'GET') {
+    if (p === '/auth/google' && isGet) {
       const state = crypto.randomBytes(16).toString('base64url');
       const nonce = crypto.randomBytes(16).toString('base64url');
       const exp = String(Date.now() + 10 * 60e3);
@@ -287,11 +256,11 @@ async function handle(req, res) {
         console.warn('Yale sign-in failed:', e.message);
         return send(res, 302, '', { Location: '/login?e=google', 'Set-Cookie': clear });
       }
-      if (!isAllowed(email)) {
-        console.log(`Yale sign-in by ${email}: not on the list`);
-        res.setHeader('Set-Cookie', clear);
-        return page(res, 403, `<p><span class="who">${escapeHtml(email)}</span> is not on the list.</p>${back}`);
-      }
+      // Everyone who signs in shows up in [people], as a viewer until an admin says otherwise.
+      const now = new Date().toISOString();
+      users[email] ??= { role: 'viewer', addedBy: 'signed in', addedAt: now };
+      users[email].lastSignIn = now;
+      await saveUsers();
       return send(res, 302, '', {
         Location: '/', 'Set-Cookie': [clear, sessionCookie(makeToken(email), SESSION_DAYS * 86400)],
       });
@@ -311,10 +280,10 @@ async function handle(req, res) {
   }
 
   if (p === '/api/me' && req.method === 'GET') {
-    return json(res, 200, { email: session.email, admin: isAdmin(session.email) });
+    return json(res, 200, { email: session.email, role: roleOf(session.email), admin: isAdmin(session.email), editor: canEdit(session.email) });
   }
 
-  // Admins manage who can sign in with Yale.
+  // Admins see everyone and set their roles.
   if (p === '/api/users' || p.startsWith('/api/users/')) {
     if (!isAdmin(session.email)) return json(res, 403, { error: 'Admins only' });
     if (p === '/api/users' && req.method === 'GET') return json(res, 200, { users: userList() });
@@ -326,8 +295,10 @@ async function handle(req, res) {
     if (email === session.email) return json(res, 400, { error: "Can't change yourself" });
     if (req.method === 'PUT') {
       const body = await readJsonBody(req);
+      if (!ROLES.includes(body.role)) return json(res, 400, { error: 'Role must be viewer, editor or admin' });
       users[email] = {
-        admin: body.admin === true,
+        ...users[email],
+        role: body.role,
         addedBy: users[email]?.addedBy || session.email,
         addedAt: users[email]?.addedAt || new Date().toISOString(),
       };
@@ -358,6 +329,7 @@ async function handle(req, res) {
     const [, id, kind] = m;
     if (!buildingIds().has(id)) return json(res, 404, { error: 'Unknown building' });
     if (req.method !== 'PUT') return json(res, 405, { error: 'Method not allowed' });
+    if (!canEdit(session.email)) return json(res, 403, { error: 'Viewers can only look. Ask an admin to make you an editor.' });
     const body = await readJsonBody(req);
     const e = editFor(id);
 
@@ -378,12 +350,12 @@ async function handle(req, res) {
   }
 
   if (p.startsWith('/api/')) return json(res, 404, { error: 'Not found' });
-  if (req.method !== 'GET') return send(res, 405, 'Method not allowed');
+  if (!isGet) return send(res, 405, 'Method not allowed');
   return serveStatic(res, p === '/' ? 'index.html' : p.slice(1));
 }
 
 await loadData();
-if (GOOGLE_CLIENT_ID) console.log(`Yale sign-in on: ${GOOGLE_REDIRECT}, admins ${[...ADMIN_EMAILS].join(', ') || '(none)'}.`);
+console.log(`Yale sign-in: ${GOOGLE_REDIRECT}, admins ${[...ADMIN_EMAILS].join(', ') || '(none)'}.`);
 const server = http.createServer((req, res) => {
   handle(req, res).catch(err => {
     if (!err.status) console.error(err);

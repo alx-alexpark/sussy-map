@@ -42,11 +42,11 @@
     <div class="row prompt">
       <span class="accent">&gt;</span>
       <input id="pNick" maxlength="100" placeholder="e.g. The Cylinder">
-      <button id="saveNick" class="btn">[save]</button>
+      <button id="saveNick" class="btn edit-only">[save]</button>
     </div>
     <p id="nickStatus" class="muted small"></p>
 
-    <h3 class="section">notes <button id="editNotes" class="btn">[e]dit</button></h3>
+    <h3 class="section">notes <button id="editNotes" class="btn edit-only">[e]dit</button></h3>
     <div id="notesView" class="md" title="double-click to edit"></div>
     <div id="notesEdit" hidden>
       <textarea id="notesText" rows="10" maxlength="50000"
@@ -67,11 +67,11 @@
   <section id="people" hidden>
     <button id="closePeople" class="btn dim close" aria-label="Close">[x]</button>
     <h2>people</h2>
-    <p class="muted small">yale accounts that can sign in. admins can change this list.</p>
+    <p class="muted small">everyone who has signed in. viewers look, editors edit, admins manage this. add someone to make them an editor before they sign in.</p>
     <div class="row prompt">
       <span class="accent">&gt;</span>
       <input id="newPerson" type="email" placeholder="netid@yale.edu" autocomplete="off">
-      <button id="addPerson" class="btn">[add]</button>
+      <button id="addPerson" class="btn">[add editor]</button>
     </div>
     <p id="peopleStatus" class="muted small"></p>
     <ul id="peopleList"></ul>

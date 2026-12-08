@@ -1,6 +1,6 @@
 # A Sussy Baka's Guide to Yale. No npm dependencies, so this is Node plus the source.
 #   docker build -t sussy-map .
-#   docker run -d -p 3000:3000 -v sussy-map-data:/data -e MAP_PASSWORD=... sussy-map
+#   docker run -d -p 3000:3000 -v sussy-map-data:/data -e GOOGLE_CLIENT_ID=... -e PUBLIC_URL=http://localhost:3000 sussy-map
 FROM node:24-alpine
 
 WORKDIR /app

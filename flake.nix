@@ -1,5 +1,5 @@
 {
-  description = "A Sussy Baka's Guide to Yale: a password-protected Yale map with shared nicknames and notes";
+  description = "A Sussy Baka's Guide to Yale: a Yale-only map with shared nicknames and notes";
 
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixpkgs-unstable";
 
@@ -16,7 +16,7 @@
     in
     {
       # No npm dependencies, so this is just Node plus the source.
-      #   sussy-map          the server (needs MAP_PASSWORD and DATA_DIR)
+      #   sussy-map          the server (needs GOOGLE_CLIENT_ID and DATA_DIR)
       #   sussy-map-import   copy the building data from map.yale.edu into DATA_DIR
       #   sussy-map-google-keys  save Google's sign-in keys into DATA_DIR
       packages = forAllSystems (pkgs: {
@@ -56,7 +56,7 @@
       # that only the reverse proxy's group can use and hands it to the server, so
       # even if someone found a way to run code in it, it couldn't reach the
       # internet, your other services, or your tailnet. Only the one-time building
-      # download (sussy-map-import) and, with Yale sign-in on, an hourly download
+      # download (sussy-map-import) and an hourly download
       # of Google's public sign-in keys (sussy-map-google-keys) get network access.
       # Yale sign-in needs no back-channel to Google: Google posts a signed ID
       # token through the browser, and the server checks it against those keys.
@@ -133,39 +133,26 @@
               description = "Group allowed to connect to the socket: your reverse proxy's.";
             };
             url = lib.mkOption {
-              type = lib.types.nullOr lib.types.str;
-              default = null;
+              type = lib.types.str;
               example = "https://map.example.com";
               description = "Public address of the map. Yale sign-in sends people back to <url>/auth/google/callback.";
             };
-            google.enable = lib.mkEnableOption ''
-              Yale sign-in through Google. Put GOOGLE_CLIENT_ID=... in environmentFile.
-              Turns on sussy-map-google-keys, which downloads Google's public keys hourly
-              (the map itself still has no network)
-            '';
             environmentFile = lib.mkOption {
               type = lib.types.str;
               default = "/var/lib/secrets/sussy-map.env";
               description = ''
-                File with MAP_PASSWORD=... (and optionally SESSION_SECRET=...,
-                GOOGLE_CLIENT_ID=... and ADMIN_EMAILS=...).
-                If it doesn't exist, one is created with a random password; read it
-                with `cat`, or replace the value and restart sussy-map.
+                File with GOOGLE_CLIENT_ID=... (and optionally ADMIN_EMAILS=...).
+                If it doesn't exist, an empty one is made to fill in; then
+                restart sussy-map.
               '';
             };
           };
 
           config = lib.mkIf cfg.enable {
-            assertions = [
-              {
-                assertion = cfg.google.enable -> cfg.url != null;
-                message = "services.sussy-map.google.enable needs services.sussy-map.url (e.g. \"https://map.example.com\").";
-              }
-            ];
-
-            # Kept outside the repo, so the password is made on the server once.
+            # Kept outside the repo. The session secret is made by the server
+            # itself, in the state folder.
             systemd.services.sussy-map-secret = {
-              description = "Generate the sussy-map password";
+              description = "Make the sussy-map environment file";
               serviceConfig = {
                 Type = "oneshot";
                 RemainAfterExit = true;
@@ -174,7 +161,7 @@
                 if [ ! -f ${cfg.environmentFile} ]; then
                   install -d -m 700 "$(dirname ${cfg.environmentFile})"
                   umask 077
-                  printf 'MAP_PASSWORD=%s\n' "$(${pkgs.openssl}/bin/openssl rand -base64 18)" > ${cfg.environmentFile}
+                  printf '# Google OAuth client ID for Yale sign-in (see the sussy-map README)\n# GOOGLE_CLIENT_ID=\n' > ${cfg.environmentFile}
                 fi
               '';
             };
@@ -201,7 +188,7 @@
 
             # Google's public sign-in keys, for checking ID tokens. Google rotates
             # them every few weeks and publishes new ones well ahead of use.
-            systemd.services.sussy-map-google-keys = lib.mkIf cfg.google.enable {
+            systemd.services.sussy-map-google-keys = {
               description = "Download Google's sign-in keys for A Sussy Baka's Guide to Yale";
               after = [ "network-online.target" ];
               wants = [ "network-online.target" ];
@@ -217,7 +204,7 @@
                 ];
               };
             };
-            systemd.timers.sussy-map-google-keys = lib.mkIf cfg.google.enable {
+            systemd.timers.sussy-map-google-keys = {
               timerConfig = {
                 Persistent = true;
                 RandomizedDelaySec = "10m";
@@ -243,19 +230,20 @@
                 "sussy-map.socket"
                 "sussy-map-secret.service"
               ];
-              wants = [ "sussy-map-import.service" ] ++ lib.optional cfg.google.enable "sussy-map-google-keys.service";
+              wants = [
+                "sussy-map-import.service"
+                "sussy-map-google-keys.service"
+              ];
               after = [
                 "sussy-map.socket"
                 "sussy-map-secret.service"
                 "sussy-map-import.service"
-              ] ++ lib.optional cfg.google.enable "sussy-map-google-keys.service";
+                "sussy-map-google-keys.service"
+              ];
               environment = {
                 DATA_DIR = dataDir;
                 COOKIE_SECURE = "1";
-                TRUST_PROXY = "1";
-              } // lib.optionalAttrs (cfg.url != null) {
                 PUBLIC_URL = cfg.url;
-              } // lib.optionalAttrs cfg.google.enable {
                 GOOGLE_JWKS_FILE = "${dataDir}/google-jwks.json";
               };
               serviceConfig = sandbox // {

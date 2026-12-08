@@ -3,26 +3,18 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>password</title>
+  <title>sign in</title>
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/comic-mono@0.0.1/index.css">
   <link rel="stylesheet" href="/login.css">
 </head>
 <body>
   <main>
-    <!--password-->
-    <form method="post" action="/login">
-      <label for="pw">password</label>
-      <input id="pw" type="password" name="password" autocomplete="current-password" autofocus required>
-    </form>
-    <!--/password-->
-    <!--google-->
     <a class="signin" href="/auth/google">[sign in with CAS]</a>
-    <!--/google-->
   </main>
   <script>
     // No words on failure, just a shake.
     if (new URLSearchParams(location.search).has('e')) {
-      document.querySelector('#pw, .signin').classList.add('nope');
+      document.querySelector('.signin').classList.add('nope');
       history.replaceState(null, '', '/login');
     }
   </script>

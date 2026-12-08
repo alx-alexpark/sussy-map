@@ -1,5 +1,7 @@
 // Front end: Leaflet map + sidebar list + building panel.
 const $ = id => document.getElementById(id);
+// Who's signed in. Anyone at Yale can look; editors (on the list) can change things.
+let me = { email: null, admin: false, editor: false };
 const LABEL_ZOOM = 17; // nickname labels appear at this zoom and closer
 
 const map = L.map('map', { zoomControl: true }).setView([41.3109, -72.9272], 16); // central campus, Old Campus to Science Hill
@@ -167,6 +169,7 @@ function refresh(b) {
 }
 
 async function saveNick() {
+  if (!me.editor) return;
   const b = buildings.find(x => x.id === selectedId);
   $('nickStatus').textContent = 'saving…';
   try {
@@ -188,12 +191,14 @@ function showNotes(b) {
   $('notesView').hidden = false;
   $('editNotes').hidden = false;
   if (hasNotes(b)) $('notesView').innerHTML = renderMarkdown(b.notes); // renderer escapes all input
-  else $('notesView').innerHTML = '<p class="muted">no notes yet. press [e] to add some.</p>';
+  else $('notesView').innerHTML = me.editor
+    ? '<p class="muted">no notes yet. press [e] to add some.</p>'
+    : '<p class="muted">no notes yet.</p>';
 }
 
 function startEditNotes() {
   const b = buildings.find(x => x.id === selectedId);
-  if (!b || editingNotes) return;
+  if (!b || editingNotes || !me.editor) return;
   editingNotes = true;
   $('notesText').value = b.notes;
   $('notesStatus').textContent = '';
@@ -247,33 +252,40 @@ document.addEventListener('keydown', e => {
   }
 });
 // ---------- people: who can sign in with Yale (admins only) ----------
+// Everyone who has signed in, with their role. Admins can change roles.
+const ROLES = ['viewer', 'editor', 'admin'];
 function renderPeople(users, me) {
+  const order = u => -ROLES.indexOf(u.role);
+  users = [...users].sort((a, b) => order(a) - order(b) || a.email.localeCompare(b.email));
   $('peopleList').replaceChildren(...users.map(u => {
     const li = document.createElement('li');
     const email = document.createElement('span');
     email.className = 'email'; email.textContent = u.email;
+    if (u.lastSignIn) email.title = `last signed in ${new Date(u.lastSignIn).toLocaleString()}`;
     li.append(email);
-    if (u.admin) {
+    if (u.fixed || u.email === me) {
       const tag = document.createElement('span');
-      tag.className = 'tag'; tag.textContent = 'admin';
+      tag.className = `tag ${u.role}`; tag.textContent = u.role;
       li.append(tag);
+      return li;
     }
-    if (!u.fixed && u.email !== me) {
-      const toggle = document.createElement('button');
-      toggle.className = 'btn dim';
-      toggle.textContent = u.admin ? '[-admin]' : '[+admin]';
-      toggle.onclick = () => changePerson(u.email, 'PUT', { admin: !u.admin });
-      const remove = document.createElement('button');
-      remove.className = 'btn dim';
-      remove.textContent = '[x]';
-      remove.title = 'remove';
-      remove.onclick = () => { if (confirm(`remove ${u.email}?`)) changePerson(u.email, 'DELETE'); };
-      li.append(toggle, remove);
+    for (const role of ROLES) {
+      const btn = document.createElement('button');
+      btn.className = role === u.role ? `btn tag ${role}` : 'btn dim';
+      btn.textContent = role === u.role ? role : `[${role}]`;
+      btn.disabled = role === u.role;
+      btn.onclick = () => changePerson(u.email, 'PUT', { role });
+      li.append(btn);
     }
+    const remove = document.createElement('button');
+    remove.className = 'btn dim';
+    remove.textContent = '[x]';
+    remove.title = 'forget (they come back as a viewer if they sign in again)';
+    remove.onclick = () => { if (confirm(`forget ${u.email}?`)) changePerson(u.email, 'DELETE'); };
+    li.append(remove);
     return li;
   }));
 }
-let me = { email: null, admin: false };
 async function loadPeople() {
   try { renderPeople((await api('/api/users')).users, me.email); }
   catch (e) { $('peopleStatus').textContent = e.message; }
@@ -289,7 +301,7 @@ async function changePerson(email, method, body) {
 async function addPerson() {
   const email = $('newPerson').value.trim().toLowerCase();
   if (!email) return;
-  if (await changePerson(email, 'PUT', { admin: false })) $('newPerson').value = '';
+  if (await changePerson(email, 'PUT', { role: 'editor' })) $('newPerson').value = '';
 }
 $('openPeople').onclick = () => { $('people').hidden = false; loadPeople(); $('newPerson').focus(); };
 $('closePeople').onclick = () => { $('people').hidden = true; };
@@ -300,7 +312,11 @@ $('search').addEventListener('input', renderList);
 $('onlyEdited').addEventListener('change', renderList);
 
 (async () => {
-  api('/api/me').then(r => { me = r; $('openPeople').hidden = !me.admin; }).catch(() => {});
+  me = await api('/api/me');
+  $('openPeople').hidden = !me.admin;
+  document.body.classList.toggle('readonly', !me.editor);
+  $('pNick').readOnly = !me.editor;
+  if (!me.editor) $('pNick').placeholder = '';
   ({ buildings } = await api('/api/buildings'));
   buildings.forEach(drawBuilding);
   // Start on central campus (set above) rather than fitting every building:

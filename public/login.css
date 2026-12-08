@@ -5,21 +5,13 @@ body {
   font: 15px/1 "Comic Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
   -webkit-font-smoothing: antialiased; color-scheme: dark;
 }
-main { display: flex; flex-direction: column; align-items: center; gap: 28px; }
-form { display: flex; align-items: center; gap: 10px; }
-label { color: #57f287; text-shadow: 0 0 10px rgb(87 242 135 / .3); }
-label::after { content: ":"; color: #3b4842; }
-input {
-  width: 200px; padding: 4px 0; font: inherit; color: #e4ece6;
-  background: transparent; border: 0; outline: none; caret-color: #57f287;
-}
-a, button { font: inherit; color: #3b4842; text-decoration: none; background: none; border: 0; cursor: pointer; }
+a, button { font: inherit; color: #8fa096; text-decoration: none; background: none; border: 0; cursor: pointer; }
 a:hover, a:focus-visible, button:hover {
   color: #57f287; text-shadow: 0 0 10px rgb(87 242 135 / .3); outline: none;
 }
 p { margin: 0 0 18px; text-align: center; }
-.who { color: #e4ece6; }
-.signin { display: inline-block; }
+.signin { display: inline-block; color: #57f287; text-shadow: 0 0 10px rgb(87 242 135 / .3); }
+.signin:hover, .signin:focus-visible { color: #b4ffcc; }
 .nope { animation: nope .4s; color: #ff6b78; }
 @keyframes nope {
   20%, 60% { transform: translateX(-8px); }

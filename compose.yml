@@ -1,6 +1,6 @@
 # docker compose up -d
-# Put MAP_PASSWORD=... in a .env file next to this one (it's gitignored).
-# For Yale sign-in, also GOOGLE_CLIENT_ID=... and PUBLIC_URL=https://your.domain
+# Put GOOGLE_CLIENT_ID=... (and PUBLIC_URL=https://your.domain when not on
+# localhost) in a .env file next to this one (it's gitignored).
 services:
   sussy-map:
     build: .
@@ -10,13 +10,11 @@ services:
       # COOKIE_SECURE=1 there. For a quick LAN test, use "3000:3000" instead.
       - "127.0.0.1:3000:3000"
     environment:
-      MAP_PASSWORD: ${MAP_PASSWORD:-}
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:?set GOOGLE_CLIENT_ID in .env}
       SESSION_SECRET: ${SESSION_SECRET:-}
-      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
       PUBLIC_URL: ${PUBLIC_URL:-http://localhost:3000}
       ADMIN_EMAILS: ${ADMIN_EMAILS:-a.x.park@yale.edu}
       COOKIE_SECURE: ${COOKIE_SECURE:-0}
-      TRUST_PROXY: ${TRUST_PROXY:-0}
     volumes:
       - data:/data
 

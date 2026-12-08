@@ -87,16 +87,16 @@ test('file key source picks up a rewritten file', async () => {
 });
 
 // ---------- the whole flow, against a real server ----------
-test('server: sign in, allowlist, admin API, revocation', async t => {
+test('server: anyone at Yale can look, sign-ins become viewers, admins set roles', async t => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'sussy-'));
-  await fs.writeFile(path.join(dir, 'buildings.json'), '[]');
+  await fs.writeFile(path.join(dir, 'buildings.json'), JSON.stringify([{ id: '1', name: 'Sterling', lat: 41.3, lng: -72.9 }]));
   await fs.writeFile(path.join(dir, 'jwks.json'), JSON.stringify({ keys: [jwk] }));
   const port = 4000 + Math.floor(Math.random() * 1000);
   const base = `http://127.0.0.1:${port}`;
   const srv = spawn(process.execPath, [path.join(ROOT, 'server.js')], {
     env: {
-      ...process.env, PORT: String(port), HOST: '127.0.0.1', DATA_DIR: dir,
-      MAP_PASSWORD: 'pw', GOOGLE_CLIENT_ID: CLIENT_ID, PUBLIC_URL: 'https://map.example',
+      ...process.env, PORT: String(port), HOST: '127.0.0.1', DATA_DIR: dir, MAP_PASSWORD: 'pw',
+      SESSION_SECRET: '', GOOGLE_CLIENT_ID: CLIENT_ID, PUBLIC_URL: 'https://map.example',
       GOOGLE_JWKS_FILE: path.join(dir, 'jwks.json'), ADMIN_EMAILS: 'boss@yale.edu',
     },
     stdio: ['ignore', 'pipe', 'inherit'],
@@ -110,11 +110,19 @@ test('server: sign in, allowlist, admin API, revocation', async t => {
     headers: { 'Content-Type': 'application/x-www-form-urlencoded', ...(cookie && { Cookie: cookie }) },
   });
   const cookieOf = (res, name) => res.headers.getSetCookie().map(c => c.split(';')[0]).find(c => c.startsWith(name + '=') && c.length > name.length + 1);
+  const as = cookie => (p, o = {}) => req(p, { ...o, headers: { Cookie: cookie, ...(o.headers || {}) } });
+  const putJson = (who, p, body) => who(p, { method: 'PUT', body: JSON.stringify(body), headers: { 'Content-Type': 'application/json' } });
 
-  // Login page offers both.
+  // The login page is only CAS; the password is gone.
   const login = await (await req('/login')).text();
   assert.match(login, /href="\/auth\/google">\[sign in with CAS\]/);
-  assert.match(login, /name="password"/);
+  assert.doesNotMatch(login, /password/i);
+  const pwTry = await form('/login', { password: 'pw' });
+  assert.equal(pwTry.headers.get('location'), '/login');
+  assert.equal(cookieOf(pwTry, 'map_session'), undefined);
+  assert.equal((await req('/auth/google', { method: 'HEAD' })).status, 302);
+  // The session secret was made and kept.
+  assert.match(await fs.readFile(path.join(dir, 'session-secret'), 'utf8'), /^[0-9a-f]{64}\n$/);
 
   async function signIn(email, tweak = {}) {
     const start = await req('/auth/google');
@@ -133,73 +141,78 @@ test('server: sign in, allowlist, admin API, revocation', async t => {
     return form('/auth/google/finish', { id_token: idToken, state: tweak.state ?? state }, tweak.cookie ?? oidc);
   }
 
-  // Admin from ADMIN_EMAILS gets in.
+  // Admin from ADMIN_EMAILS gets in and can edit.
   const boss = await signIn('boss@yale.edu');
   assert.equal(boss.status, 302);
   assert.equal(boss.headers.get('location'), '/');
-  const bossCookie = cookieOf(boss, 'map_session');
-  assert.ok(bossCookie);
-  const asBoss = (p, o = {}) => req(p, { ...o, headers: { Cookie: bossCookie, ...(o.headers || {}) } });
-  assert.deepEqual(await (await asBoss('/api/me')).json(), { email: 'boss@yale.edu', admin: true });
-  assert.equal((await asBoss('/api/buildings')).status, 200);
+  const asBoss = as(cookieOf(boss, 'map_session'));
+  assert.deepEqual(await (await asBoss('/api/me')).json(), { email: 'boss@yale.edu', role: 'admin', admin: true, editor: true });
+  assert.equal((await putJson(asBoss, '/api/buildings/1/nickname', { nickname: 'the library' })).status, 200);
 
-  // Someone not on the list is turned away, with no session.
-  const stranger = await signIn('stranger@yale.edu');
-  assert.equal(stranger.status, 403);
-  assert.equal(cookieOf(stranger, 'map_session'), undefined);
+  // Anyone else at Yale gets in and can look, but not edit.
+  const visitor = await signIn('visitor@yale.edu');
+  assert.equal(visitor.status, 302);
+  const asVisitor = as(cookieOf(visitor, 'map_session'));
+  assert.deepEqual(await (await asVisitor('/api/me')).json(), { email: 'visitor@yale.edu', role: 'viewer', admin: false, editor: false });
+  const seen = await (await asVisitor('/api/buildings')).json();
+  assert.equal(seen.buildings[0].nickname, 'the library');
+  assert.equal((await putJson(asVisitor, '/api/buildings/1/nickname', { nickname: 'mine' })).status, 403);
+  assert.equal((await putJson(asVisitor, '/api/buildings/1/notes', { notes: 'hi', baseUpdatedAt: '' })).status, 403);
+  assert.equal((await asVisitor('/api/users')).status, 403);
 
-  // Wrong state, missing cookie, a nonce from another sign-in: all refused.
+  // Non-Yale accounts, wrong state, missing cookie, a nonce from another sign-in: refused.
+  assert.equal((await signIn('x@gmail.com', { hd: undefined })).headers.get('location'), '/login?e=google');
   assert.equal((await signIn('boss@yale.edu', { state: 'forged' })).headers.get('location'), '/login?e=expired');
   assert.equal((await signIn('boss@yale.edu', { cookie: '' })).headers.get('location'), '/login?e=expired');
   assert.equal((await signIn('boss@yale.edu', { nonce: 'replayed' })).headers.get('location'), '/login?e=google');
-  assert.equal((await signIn('boss@yale.edu', { hd: undefined })).headers.get('location'), '/login?e=google');
 
-  // Admin adds the stranger; now they get in, but can't manage people.
-  const put = (who, body) => asBoss(`/api/users/${encodeURIComponent(who)}`, {
-    method: 'PUT', body: JSON.stringify(body), headers: { 'Content-Type': 'application/json' },
-  });
-  assert.equal((await put('Stranger@yale.edu', { admin: false })).status, 200);
-  assert.equal((await put('x@gmail.com', {})).status, 400);
-  assert.equal((await put('boss@yale.edu', { admin: false })).status, 400);
-  const s2 = await signIn('stranger@yale.edu');
-  assert.equal(s2.status, 302);
-  const strangerCookie = cookieOf(s2, 'map_session');
-  assert.equal((await req('/api/users', { headers: { Cookie: strangerCookie } })).status, 403);
+  // The visitor showed up in the list as a viewer.
+  let list = (await (await asBoss('/api/users')).json()).users;
+  assert.deepEqual(list.map(u => [u.email, u.role, u.fixed, u.addedBy]), [['boss@yale.edu', 'admin', true, 'signed in'], ['visitor@yale.edu', 'viewer', false, 'signed in']]);
+  assert.ok(list[1].lastSignIn);
+
+  // Admin makes the visitor an editor: now they can edit, but not manage people.
+  const put = (who, body) => putJson(asBoss, `/api/users/${encodeURIComponent(who)}`, body);
+  assert.equal((await put('Visitor@yale.edu', { role: 'editor' })).status, 200);
+  assert.equal((await put('visitor@yale.edu', { role: 'owner' })).status, 400);
+  assert.equal((await put('x@gmail.com', { role: 'editor' })).status, 400);
+  assert.equal((await put('boss@yale.edu', { role: 'viewer' })).status, 400);
+  assert.equal((await putJson(asVisitor, '/api/buildings/1/notes', { notes: 'quiet', baseUpdatedAt: '' })).status, 200);
+  assert.equal((await asVisitor('/api/users')).status, 403);
   // Form posts can't hit the JSON API.
-  assert.equal((await req('/api/users/z%40yale.edu', { method: 'PUT', body: 'admin=true', headers: { Cookie: bossCookie, 'Content-Type': 'application/x-www-form-urlencoded' } })).status, 415);
+  assert.equal((await asBoss('/api/users/z%40yale.edu', { method: 'PUT', body: 'admin=true', headers: { 'Content-Type': 'application/x-www-form-urlencoded' } })).status, 415);
 
-  // Make them admin, then remove them: their session stops working at once.
-  await put('stranger@yale.edu', { admin: true });
-  assert.deepEqual(await (await req('/api/me', { headers: { Cookie: strangerCookie } })).json(), { email: 'stranger@yale.edu', admin: true });
-  const list = await (await asBoss('/api/users')).json();
-  assert.deepEqual(list.users.map(u => [u.email, u.admin, u.fixed]), [['boss@yale.edu', true, true], ['stranger@yale.edu', true, false]]);
-  assert.equal((await asBoss('/api/users/stranger%40yale.edu', { method: 'DELETE' })).status, 200);
-  assert.equal((await req('/api/me', { headers: { Cookie: strangerCookie } })).status, 401);
-  assert.deepEqual(JSON.parse(await fs.readFile(path.join(dir, 'users.json'), 'utf8')), {});
+  // Admin, then back to viewer: they can't edit any more, but can still look.
+  await put('visitor@yale.edu', { role: 'admin' });
+  assert.deepEqual(await (await asVisitor('/api/me')).json(), { email: 'visitor@yale.edu', role: 'admin', admin: true, editor: true });
+  await put('visitor@yale.edu', { role: 'viewer' });
+  assert.equal((await putJson(asVisitor, '/api/buildings/1/nickname', { nickname: 'mine' })).status, 403);
+  assert.equal((await asVisitor('/api/buildings')).status, 200);
 
-  // The shared password still works, and isn't an admin.
-  const pw = await form('/login', { password: 'pw' });
-  const pwCookie = cookieOf(pw, 'map_session');
-  assert.deepEqual(await (await req('/api/me', { headers: { Cookie: pwCookie } })).json(), { email: null, admin: false });
-  assert.equal((await req('/api/users', { headers: { Cookie: pwCookie } })).status, 403);
+  // Adding someone before they've signed in makes them whatever role is given.
+  assert.equal((await put('later@yale.edu', { role: 'editor' })).status, 200);
+  assert.equal((await signIn('later@yale.edu')).status, 302);
+  const saved = JSON.parse(await fs.readFile(path.join(dir, 'users.json'), 'utf8'));
+  assert.equal(saved['later@yale.edu'].role, 'editor');
+  assert.equal(saved['later@yale.edu'].addedBy, 'boss@yale.edu');
+  assert.ok(saved['later@yale.edu'].lastSignIn);
 
-  // A forged email session cookie is refused.
-  const [exp] = bossCookie.split('=')[1].split('.');
-  const forged = `map_session=${exp}.${Buffer.from('boss@yale.edu').toString('base64url')}.AAAA`;
-  assert.equal((await req('/api/me', { headers: { Cookie: forged } })).status, 401);
+  // Forgetting someone drops them from the list; signing in again brings them back as a viewer.
+  assert.equal((await asBoss('/api/users/later%40yale.edu', { method: 'DELETE' })).status, 200);
+  await signIn('later@yale.edu');
+  list = (await (await asBoss('/api/users')).json()).users;
+  assert.equal(list.find(u => u.email === 'later@yale.edu').role, 'viewer');
+
+  // Forged or old password-style session cookies are refused.
+  const [exp] = cookieOf(boss, 'map_session').split('=')[1].split('.');
+  assert.equal((await req('/api/me', { headers: { Cookie: `map_session=${exp}.${Buffer.from('boss@yale.edu').toString('base64url')}.AAAA` } })).status, 401);
+  assert.equal((await req('/api/me', { headers: { Cookie: `map_session=${exp}.AAAA` } })).status, 401);
 });
 
-test('server: Google off when GOOGLE_CLIENT_ID is unset', async t => {
+test('server: refuses to start without GOOGLE_CLIENT_ID', async () => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'sussy-'));
-  const port = 5000 + Math.floor(Math.random() * 1000);
   const srv = spawn(process.execPath, [path.join(ROOT, 'server.js')], {
-    env: { ...process.env, PORT: String(port), HOST: '127.0.0.1', DATA_DIR: dir, MAP_PASSWORD: 'pw', GOOGLE_CLIENT_ID: '' },
-    stdio: ['ignore', 'pipe', 'inherit'],
+    env: { ...process.env, PORT: '0', DATA_DIR: dir, GOOGLE_CLIENT_ID: '' }, stdio: 'ignore',
   });
-  t.after(() => srv.kill());
-  await new Promise(r => srv.stdout.on('data', d => String(d).includes('Map running') && r()));
-  const html = await (await fetch(`http://127.0.0.1:${port}/login`)).text();
-  assert.doesNotMatch(html, /sign in/);
-  assert.match(html, /name="password"/);
-  assert.equal((await fetch(`http://127.0.0.1:${port}/auth/google`, { redirect: 'manual' })).status, 404);
+  assert.equal(await new Promise(r => srv.on('exit', r)), 1);
 });
