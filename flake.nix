@@ -48,9 +48,13 @@
         default = pkgs.mkShell { packages = [ pkgs.nodejs ]; };
       });
 
-      # Runs the map on 127.0.0.1 for a reverse proxy to put on a domain.
-      # Nicknames and notes live in /var/lib/sussy-map/edits.json; the building
-      # data is downloaded into the same folder on first start.
+      # Runs the map with no network access at all. systemd opens a Unix socket
+      # that only the reverse proxy's group can use and hands it to the server, so
+      # even if someone found a way to run code in it, it couldn't reach the
+      # internet, your other services, or your tailnet. Only the one-time building
+      # download (sussy-map-import) gets network access.
+      #
+      # Nicknames and notes live in /var/lib/private/sussy-map/edits.json.
       nixosModules.default =
         {
           config,
@@ -60,6 +64,43 @@
         }:
         let
           cfg = config.services.sussy-map;
+          dataDir = "/var/lib/sussy-map";
+
+          # Shared by both units: a throwaway user that can only write its own folder.
+          sandbox = {
+            DynamicUser = true;
+            User = "sussy-map";
+            StateDirectory = "sussy-map";
+            StateDirectoryMode = "0700";
+            UMask = "0077";
+            NoNewPrivileges = true;
+            PrivateTmp = true;
+            PrivateDevices = true;
+            PrivateUsers = true;
+            ProtectSystem = "strict";
+            ProtectHome = true;
+            ProtectProc = "invisible";
+            ProcSubset = "pid";
+            ProtectKernelTunables = true;
+            ProtectKernelModules = true;
+            ProtectKernelLogs = true;
+            ProtectControlGroups = true;
+            ProtectClock = true;
+            ProtectHostname = true;
+            RestrictNamespaces = true;
+            RestrictRealtime = true;
+            RestrictSUIDSGID = true;
+            LockPersonality = true;
+            RemoveIPC = true;
+            SystemCallArchitectures = "native";
+            SystemCallFilter = [
+              "@system-service"
+              "~@privileged"
+            ];
+            SystemCallErrorNumber = "EPERM";
+            CapabilityBoundingSet = "";
+            AmbientCapabilities = "";
+          };
         in
         {
           options.services.sussy-map = {
@@ -70,10 +111,19 @@
               defaultText = lib.literalExpression "sussy-map.packages.\${system}.default";
               description = "The sussy-map package to run.";
             };
-            port = lib.mkOption {
-              type = lib.types.port;
-              default = 3917;
-              description = "Port to listen on, on 127.0.0.1 only.";
+            socket = lib.mkOption {
+              type = lib.types.str;
+              default = "/run/sussy-map/http.sock";
+              readOnly = true;
+              description = ''
+                The Unix socket to proxy to, e.g. in Caddy:
+                reverse_proxy unix/''${config.services.sussy-map.socket}
+              '';
+            };
+            socketGroup = lib.mkOption {
+              type = lib.types.str;
+              default = "caddy";
+              description = "Group allowed to connect to the socket: your reverse proxy's.";
             };
             environmentFile = lib.mkOption {
               type = lib.types.str;
@@ -103,59 +153,65 @@
               '';
             };
 
-            systemd.services.sussy-map = {
-              description = "A Sussy Baka's Guide to Yale";
-              wantedBy = [ "multi-user.target" ];
-              requires = [ "sussy-map-secret.service" ];
-              after = [
-                "sussy-map-secret.service"
-                "network-online.target"
-              ];
+            # Downloads the building data the first time, so the map itself never
+            # needs the network. To refresh it later:
+            #   rm /var/lib/private/sussy-map/buildings.json && systemctl restart sussy-map-import sussy-map
+            systemd.services.sussy-map-import = {
+              description = "Download building data for A Sussy Baka's Guide to Yale";
+              after = [ "network-online.target" ];
               wants = [ "network-online.target" ];
-              environment = {
-                HOST = "127.0.0.1";
-                PORT = toString cfg.port;
-                DATA_DIR = "/var/lib/sussy-map";
-                COOKIE_SECURE = "1";
-                TRUST_PROXY = "1";
-              };
-              serviceConfig = {
-                EnvironmentFile = cfg.environmentFile;
-                # Download the buildings the first time; refresh later with
-                #   systemctl stop sussy-map && rm /var/lib/sussy-map/buildings.json && systemctl start sussy-map
-                ExecStartPre = pkgs.writeShellScript "sussy-map-import-once" ''
-                  [ -s "$DATA_DIR/buildings.json" ] || ${cfg.package}/bin/sussy-map-import
-                '';
-                ExecStart = lib.getExe cfg.package;
-                Restart = "on-failure";
-                RestartSec = 5;
-
-                DynamicUser = true;
-                StateDirectory = "sussy-map";
-                StateDirectoryMode = "0700";
-                UMask = "0077";
-                NoNewPrivileges = true;
-                PrivateTmp = true;
-                PrivateDevices = true;
-                ProtectSystem = "strict";
-                ProtectHome = true;
-                ProtectKernelTunables = true;
-                ProtectKernelModules = true;
-                ProtectKernelLogs = true;
-                ProtectControlGroups = true;
-                ProtectClock = true;
-                ProtectHostname = true;
-                RestrictNamespaces = true;
-                RestrictRealtime = true;
-                RestrictSUIDSGID = true;
-                LockPersonality = true;
+              unitConfig.ConditionPathExists = "!${dataDir}/buildings.json";
+              environment.DATA_DIR = dataDir;
+              serviceConfig = sandbox // {
+                Type = "oneshot";
+                ExecStart = "${cfg.package}/bin/sussy-map-import";
                 RestrictAddressFamilies = [
                   "AF_INET"
                   "AF_INET6"
                   "AF_UNIX"
                 ];
-                SystemCallArchitectures = "native";
-                CapabilityBoundingSet = "";
+              };
+            };
+
+            systemd.sockets.sussy-map = {
+              description = "Socket for A Sussy Baka's Guide to Yale";
+              wantedBy = [ "sockets.target" ];
+              listenStreams = [ cfg.socket ];
+              socketConfig = {
+                SocketUser = "root";
+                SocketGroup = cfg.socketGroup;
+                SocketMode = "0660";
+                DirectoryMode = "0755";
+              };
+            };
+
+            systemd.services.sussy-map = {
+              description = "A Sussy Baka's Guide to Yale";
+              wantedBy = [ "multi-user.target" ];
+              requires = [
+                "sussy-map.socket"
+                "sussy-map-secret.service"
+              ];
+              wants = [ "sussy-map-import.service" ];
+              after = [
+                "sussy-map.socket"
+                "sussy-map-secret.service"
+                "sussy-map-import.service"
+              ];
+              environment = {
+                DATA_DIR = dataDir;
+                COOKIE_SECURE = "1";
+                TRUST_PROXY = "1";
+              };
+              serviceConfig = sandbox // {
+                EnvironmentFile = cfg.environmentFile;
+                ExecStart = lib.getExe cfg.package;
+                Restart = "on-failure";
+                RestartSec = 5;
+                # No network at all: the socket comes in from systemd.
+                PrivateNetwork = true;
+                IPAddressDeny = "any";
+                RestrictAddressFamilies = [ "AF_UNIX" ];
               };
             };
           };

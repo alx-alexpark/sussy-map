@@ -214,9 +214,16 @@ async function handle(req, res) {
 }
 
 await loadData();
-http.createServer((req, res) => {
+const server = http.createServer((req, res) => {
   handle(req, res).catch(err => {
     if (!err.status) console.error(err);
     if (!res.headersSent) json(res, err.status || 500, { error: err.status ? err.message : 'Server error' });
   });
-}).listen(PORT, HOST, () => console.log(`Map running at http://${HOST || 'localhost'}:${PORT}`));
+});
+// systemd socket activation: systemd opens the socket and passes it as fd 3,
+// so the service itself can run with no network access at all.
+if (process.env.LISTEN_FDS && Number(process.env.LISTEN_PID) === process.pid) {
+  server.listen({ fd: 3 }, () => console.log('Map running on the socket from systemd'));
+} else {
+  server.listen(PORT, HOST, () => console.log(`Map running at http://${HOST || 'localhost'}:${PORT}`));
+}

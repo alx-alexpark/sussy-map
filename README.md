@@ -41,22 +41,26 @@ nix build                     # result/bin/sussy-map and result/bin/sussy-map-im
 nix develop                   # shell with Node
 ```
 
-The flake also has a NixOS module that runs the map on 127.0.0.1 for a reverse proxy:
+The flake also has a NixOS module. The map runs with **no network access at
+all**: systemd opens a Unix socket that only your reverse proxy's group can use and
+hands it to the server. Only a separate one-time unit, `sussy-map-import`, gets
+network access, to download the building data.
 
 ```nix
 {
   inputs.sussy-map.url = "github:alx-alexpark/sussy-map";
   # ...
   imports = [ sussy-map.nixosModules.default ];
-  services.sussy-map.enable = true;          # port 3917 by default
-  services.caddy.virtualHosts."map.example.com".extraConfig = "reverse_proxy 127.0.0.1:3917";
+  services.sussy-map.enable = true;   # socketGroup defaults to "caddy"
+  services.caddy.virtualHosts."map.example.com".extraConfig =
+    "reverse_proxy unix/${config.services.sussy-map.socket}";
 }
 ```
 
 On first start it creates `/var/lib/secrets/sussy-map.env` with a random
-`MAP_PASSWORD` (read it with `cat`, or edit it and restart `sussy-map`), and
-downloads the building data. Nicknames and notes live in
-`/var/lib/private/sussy-map/edits.json`. Back that file up.
+`MAP_PASSWORD` (read it with `cat`, or edit it and restart `sussy-map`).
+Nicknames and notes live in `/var/lib/private/sussy-map/edits.json`. Back that
+file up. `systemd-analyze security sussy-map` rates the service 0.3 (SAFE).
 
 ## Docker
 
