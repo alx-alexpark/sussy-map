@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>password</title>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/comic-mono@0.0.1/index.css">
+  <link rel="stylesheet" href="/login.css">
+</head>
+<body>
+  <form method="post" action="/login">
+    <label for="pw">password</label>
+    <input id="pw" type="password" name="password" autocomplete="current-password" autofocus required>
+  </form>
+  <script>
+    // No words on failure, just a shake.
+    if (new URLSearchParams(location.search).has('e')) {
+      document.getElementById('pw').classList.add('nope');
+      history.replaceState(null, '', '/login');
+    }
+  </script>
+</body>
+</html>

@@ -1,0 +1,19 @@
+* { box-sizing: border-box; }
+body {
+  margin: 0; min-height: 100vh; display: grid; place-items: center;
+  background: #07090a; color: #8fa096;
+  font: 15px/1 "Comic Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  -webkit-font-smoothing: antialiased; color-scheme: dark;
+}
+form { display: flex; align-items: center; gap: 10px; }
+label { color: #57f287; text-shadow: 0 0 10px rgb(87 242 135 / .3); }
+label::after { content: ":"; color: #3b4842; }
+input {
+  width: 200px; padding: 4px 0; font: inherit; color: #e4ece6;
+  background: transparent; border: 0; outline: none; caret-color: #57f287;
+}
+input.nope { animation: nope .4s; color: #ff6b78; }
+@keyframes nope {
+  20%, 60% { transform: translateX(-8px); }
+  40%, 80% { transform: translateX(8px); }
+}

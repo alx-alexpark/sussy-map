@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>A Sussy Baka's Guide to Yale</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' rx='16' fill='%2307090a'/><text x='50' y='70' font-size='60' text-anchor='middle' fill='%2357f287' font-family='monospace'>ඞ</text></svg>">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/comic-mono@0.0.1/index.css">
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+        integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <aside id="sidebar">
+    <header>
+      <h1>a sussy baka's guide to yale</h1>
+      <form method="post" action="/logout"><button class="btn dim">[log out]</button></form>
+    </header>
+    <label class="prompt"><span class="accent">&gt;</span>
+      <input id="search" type="search" placeholder="search buildings, nicknames, notes" autocomplete="off">
+      <kbd>/</kbd>
+    </label>
+    <hr class="dashed">
+    <label class="filter"><input type="checkbox" id="onlyEdited"><span class="box"></span> only annotated</label>
+    <p id="count" class="count"></p>
+    <ul id="list"></ul>
+  </aside>
+
+  <main id="map"></main>
+
+  <section id="panel" hidden>
+    <button id="closePanel" class="btn dim close" aria-label="Close">[x]</button>
+    <h2 id="pTitle"></h2>
+    <p id="pOfficial" class="muted"></p>
+    <p id="pAddress" class="muted"></p>
+    <img id="pImage" alt="" hidden>
+
+    <h3 class="section"><label for="pNick">nickname</label></h3>
+    <div class="row prompt">
+      <span class="accent">&gt;</span>
+      <input id="pNick" maxlength="100" placeholder="e.g. The Cylinder">
+      <button id="saveNick" class="btn">[save]</button>
+    </div>
+    <p id="nickStatus" class="muted small"></p>
+
+    <h3 class="section">notes <button id="editNotes" class="btn">[e]dit</button></h3>
+    <div id="notesView" class="md" title="double-click to edit"></div>
+    <div id="notesEdit" hidden>
+      <textarea id="notesText" rows="10" maxlength="50000"
+        placeholder="markdown works: **bold**, *italic*, # headings, - lists, [links](https://…)"></textarea>
+      <div class="row end">
+        <span id="notesStatus" class="muted small"></span>
+        <button id="cancelNotes" class="btn dim">[esc] cancel</button>
+        <button id="saveNotes" class="btn">[⌘↵] save</button>
+      </div>
+    </div>
+
+    <details id="pDescWrap">
+      <summary>official description</summary>
+      <div id="pDesc"></div>
+    </details>
+  </section>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
+          integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
+  <script src="/markdown.js"></script>
+  <script src="/app.js"></script>
+</body>
+</html>
