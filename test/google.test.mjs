@@ -117,6 +117,18 @@ test('server: anyone at Yale can look, sign-ins become viewers, admins set roles
   const login = await (await req('/login')).text();
   assert.match(login, /href="\/auth\/google">\[sign in with CAS\]/);
   assert.doesNotMatch(login, /password/i);
+  // Security headers on every response; the sign-in script is reachable signed out.
+  for (const res of [await req('/login'), await req('/api/me'), await req('/login.js')]) {
+    const csp = res.headers.get('content-security-policy');
+    assert.match(csp, /script-src 'self' https:\/\/unpkg\.com\/leaflet@1\.9\.4\/dist\/leaflet\.js(;|$)/);
+    assert.match(csp, /frame-ancestors 'none'/);
+    assert.doesNotMatch(csp, /unsafe-inline|unsafe-eval/);
+    assert.equal(res.headers.get('x-frame-options'), 'DENY');
+    assert.equal(res.headers.get('x-content-type-options'), 'nosniff');
+    assert.equal(res.headers.get('referrer-policy'), 'strict-origin-when-cross-origin');
+    assert.equal(res.headers.get('strict-transport-security'), 'max-age=31536000');
+  }
+  assert.equal((await req('/login.js')).status, 200);
   const pwTry = await form('/login', { password: 'pw' });
   assert.equal(pwTry.headers.get('location'), '/login');
   assert.equal(cookieOf(pwTry, 'map_session'), undefined);
@@ -137,7 +149,9 @@ test('server: anyone at Yale can look, sign-ins become viewers, admins set roles
     // Google's cross-site POST: we only echo it back from our own page.
     const relay = await form('/auth/google/callback', { id_token: idToken, state });
     assert.equal(relay.status, 200);
-    assert.match(await relay.text(), /action="\/auth\/google\/finish"/);
+    const relayHtml = await relay.text();
+    assert.match(relayHtml, /action="\/auth\/google\/finish"/);
+    assert.match(relayHtml, /<script src="\/login\.js"><\/script>/);
     return form('/auth/google/finish', { id_token: idToken, state: tweak.state ?? state }, tweak.cookie ?? oidc);
   }
 

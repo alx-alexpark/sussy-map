@@ -16,6 +16,8 @@ const layers = new Map(); // id -> Leaflet layer
 let selectedId = null;
 
 const displayName = b => b.nickname || b.name;
+// Leaflet puts tooltip strings in as HTML, and nicknames are anyone's text: escape them.
+const tooltipOf = b => escapeHtml(displayName(b));
 const hasNotes = b => !!b.notes.trim();
 const isAnnotated = b => !!b.nickname || hasNotes(b);
 const textOf = html => new DOMParser().parseFromString(html || '', 'text/html').body.textContent.trim();
@@ -48,7 +50,7 @@ function drawBuilding(b) {
   const layer = b.polygon && b.polygon.length > 2
     ? L.polygon(b.polygon, styleFor(b))
     : L.circleMarker([b.lat, b.lng], { ...styleFor(b), radius: 7 });
-  layer.bindTooltip(displayName(b), {
+  layer.bindTooltip(tooltipOf(b), {
     permanent: !!b.nickname && map.getZoom() >= LABEL_ZOOM,
     direction: 'center', className: b.nickname ? 'nick-label' : '',
   });
@@ -64,7 +66,7 @@ map.on('zoomend', () => {
     const layer = layers.get(b.id);
     const tt = layer.getTooltip();
     if (tt.options.permanent !== show) {
-      layer.unbindTooltip().bindTooltip(displayName(b), { permanent: show, direction: 'center', className: 'nick-label' });
+      layer.unbindTooltip().bindTooltip(tooltipOf(b), { permanent: show, direction: 'center', className: 'nick-label' });
     }
   }
 });
