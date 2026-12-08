@@ -246,10 +246,61 @@ document.addEventListener('keydown', e => {
     if (typing) document.activeElement.blur(); else if (selectedId) select(null);
   }
 });
+// ---------- people: who can sign in with Yale (admins only) ----------
+function renderPeople(users, me) {
+  $('peopleList').replaceChildren(...users.map(u => {
+    const li = document.createElement('li');
+    const email = document.createElement('span');
+    email.className = 'email'; email.textContent = u.email;
+    li.append(email);
+    if (u.admin) {
+      const tag = document.createElement('span');
+      tag.className = 'tag'; tag.textContent = 'admin';
+      li.append(tag);
+    }
+    if (!u.fixed && u.email !== me) {
+      const toggle = document.createElement('button');
+      toggle.className = 'btn dim';
+      toggle.textContent = u.admin ? '[-admin]' : '[+admin]';
+      toggle.onclick = () => changePerson(u.email, 'PUT', { admin: !u.admin });
+      const remove = document.createElement('button');
+      remove.className = 'btn dim';
+      remove.textContent = '[x]';
+      remove.title = 'remove';
+      remove.onclick = () => { if (confirm(`remove ${u.email}?`)) changePerson(u.email, 'DELETE'); };
+      li.append(toggle, remove);
+    }
+    return li;
+  }));
+}
+let me = { email: null, admin: false };
+async function loadPeople() {
+  try { renderPeople((await api('/api/users')).users, me.email); }
+  catch (e) { $('peopleStatus').textContent = e.message; }
+}
+async function changePerson(email, method, body) {
+  $('peopleStatus').textContent = '';
+  try {
+    const r = await api(`/api/users/${encodeURIComponent(email)}`, { method, body: body && JSON.stringify(body) });
+    renderPeople(r.users, me.email);
+    return true;
+  } catch (e) { $('peopleStatus').textContent = e.message; return false; }
+}
+async function addPerson() {
+  const email = $('newPerson').value.trim().toLowerCase();
+  if (!email) return;
+  if (await changePerson(email, 'PUT', { admin: false })) $('newPerson').value = '';
+}
+$('openPeople').onclick = () => { $('people').hidden = false; loadPeople(); $('newPerson').focus(); };
+$('closePeople').onclick = () => { $('people').hidden = true; };
+$('addPerson').onclick = addPerson;
+$('newPerson').addEventListener('keydown', e => { if (e.key === 'Enter') addPerson(); });
+
 $('search').addEventListener('input', renderList);
 $('onlyEdited').addEventListener('change', renderList);
 
 (async () => {
+  api('/api/me').then(r => { me = r; $('openPeople').hidden = !me.admin; }).catch(() => {});
   ({ buildings } = await api('/api/buildings'));
   buildings.forEach(drawBuilding);
   // Start on central campus (set above) rather than fitting every building:
