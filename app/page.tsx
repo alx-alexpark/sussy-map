@@ -104,7 +104,7 @@ export default async function MapPage() {
           <p className="muted small">everyone who has signed in. viewers look, editors edit, admins manage this. add someone to make them an editor before they sign in.</p>
           <div className="row prompt">
             <span className="accent">&gt;</span>
-            <input id="newPerson" type="email" placeholder="netid@yale.edu" autoComplete="off" />
+            <input id="newPerson" type="email" placeholder="john.doe@yale.edu" autoComplete="off" />
             <button id="addPerson" className="btn">[add editor]</button>
           </div>
           <p id="peopleStatus" className="muted small"></p>
@@ -128,7 +128,7 @@ export default async function MapPage() {
           </div>
           <div className="row prompt">
             <span className="accent">&gt;</span>
-            <input id="ngMembers" placeholder="netid@yale.edu, another@yale.edu" autoComplete="off" />
+            <input id="ngMembers" placeholder="john.doe@yale.edu, jane.doe@yale.edu" autoComplete="off" />
             <button className="btn">[make]</button>
           </div>
         </form>

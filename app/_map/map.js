@@ -541,7 +541,7 @@ export function start(L, me) {
     const add = document.createElement('form');
     add.className = 'row prompt';
     const input = document.createElement('input');
-    input.placeholder = 'add: netid@yale.edu'; input.autocomplete = 'off';
+    input.placeholder = 'add: john.doe@yale.edu'; input.autocomplete = 'off';
     const go = document.createElement('button');
     go.className = 'btn'; go.textContent = '[add]';
     add.append(Object.assign(document.createElement('span'), { className: 'accent', textContent: '>' }), input, go);
