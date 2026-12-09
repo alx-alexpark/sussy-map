@@ -1,14 +1,17 @@
-# A Sussy Baka's Guide to Yale. No npm dependencies, so this is Node plus the source.
+# A Sussy Baka's Guide to Yale: Node, the source, and pg (the Postgres driver).
+# Needs a Postgres database: compose.yml starts one alongside.
 #   docker build -t sussy-map .
-#   docker run -d -p 3000:3000 -v sussy-map-data:/data -e GOOGLE_CLIENT_ID=... -e PUBLIC_URL=http://localhost:3000 sussy-map
+#   docker run -d -p 3000:3000 -v sussy-map-data:/data -e GOOGLE_CLIENT_ID=... -e DATABASE_URL=postgres://... sussy-map
 FROM node:24-alpine
 
 WORKDIR /app
-COPY package.json server.js google.js docker-entrypoint.sh ./
+COPY package.json package-lock.json ./
+RUN npm ci --omit=dev && npm cache clean --force
+COPY server.js google.js db.js mail.js docker-entrypoint.sh ./
 COPY public ./public
 COPY scripts ./scripts
 
-# Building data, nicknames and notes all live here; mount a volume on it.
+# Building data lives here (everything else is in Postgres); mount a volume on it.
 ENV DATA_DIR=/data \
     PORT=3000 \
     NODE_ENV=production

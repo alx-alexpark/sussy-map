@@ -15,10 +15,15 @@
     <header>
       <h1>a sussy baka's guide to yale</h1>
       <form method="post" action="/logout">
+        <button id="openGroups" type="button" class="btn">[groups]</button>
         <button id="openPeople" type="button" class="btn dim" hidden>[people]</button>
         <button class="btn dim">[log out]</button>
       </form>
     </header>
+    <div id="friends" hidden>
+      <h3 class="section">friends <span id="friendsCount" class="n"></span></h3>
+      <ul id="friendVisits" class="visits"></ul>
+    </div>
     <label class="prompt"><span class="accent">&gt;</span>
       <input id="search" type="search" placeholder="search buildings, nicknames, notes" autocomplete="off">
       <kbd>/</kbd>
@@ -58,6 +63,32 @@
       </div>
     </div>
 
+    <h3 class="section">who'll be here</h3>
+    <ul id="pVisits" class="visits"></ul>
+    <form id="visitForm" class="visit-form">
+      <div class="row prompt">
+        <span class="accent">&gt;</span>
+        <span class="muted">i'll be here</span>
+        <input id="vDate" type="date" required aria-label="date">
+      </div>
+      <div class="row prompt">
+        <span class="accent">&gt;</span>
+        <input id="vFrom" type="time" required aria-label="from">
+        <span class="muted">to</span>
+        <input id="vTo" type="time" required aria-label="until">
+      </div>
+      <div class="row prompt">
+        <span class="accent">&gt;</span>
+        <input id="vNote" maxlength="280" placeholder="note (optional): come say hi" autocomplete="off">
+      </div>
+      <p class="muted small">share with:</p>
+      <div id="vGroups" class="group-picks"></div>
+      <div class="row end">
+        <span id="visitStatus" class="muted small"></span>
+        <button class="btn">[share]</button>
+      </div>
+    </form>
+
     <details id="pDescWrap">
       <summary>official description</summary>
       <div id="pDesc"></div>
@@ -75,6 +106,29 @@
     </div>
     <p id="peopleStatus" class="muted small"></p>
     <ul id="peopleList"></ul>
+  </section>
+
+  <section id="groups" hidden>
+    <button id="closeGroups" class="btn dim close" aria-label="Close">[x]</button>
+    <h2>groups</h2>
+    <h3 class="section">upcoming</h3>
+    <ul id="allVisits" class="visits"></ul>
+    <h3 class="section">your groups</h3>
+    <p class="muted small">share where you'll be with a group: everyone in it sees it on the map and gets an email. anyone in a group can add people; anyone can leave.</p>
+    <ul id="groupList"></ul>
+    <h3 class="section">new group</h3>
+    <form id="newGroup">
+      <div class="row prompt">
+        <span class="accent">&gt;</span>
+        <input id="ngName" maxlength="60" placeholder="name, e.g. suitemates" autocomplete="off" required>
+      </div>
+      <div class="row prompt">
+        <span class="accent">&gt;</span>
+        <input id="ngMembers" placeholder="netid@yale.edu, another@yale.edu" autocomplete="off">
+        <button class="btn">[make]</button>
+      </div>
+    </form>
+    <p id="groupsStatus" class="muted small"></p>
   </section>
 
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"

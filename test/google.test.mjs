@@ -8,6 +8,7 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { authUrl, verifyIdToken, fileKeySource } from '../google.js';
+import { resetTestDatabase, TEST_DB } from './db-helper.mjs';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const CLIENT_ID = 'test-client.apps.googleusercontent.com';
@@ -87,7 +88,8 @@ test('file key source picks up a rewritten file', async () => {
 });
 
 // ---------- the whole flow, against a real server ----------
-test('server: anyone at Yale can look, sign-ins become viewers, admins set roles', async t => {
+test('server: anyone at Yale can look, sign-ins become viewers, admins set roles', { skip: !TEST_DB && 'set TEST_DATABASE_URL' }, async t => {
+  await resetTestDatabase();
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'sussy-'));
   await fs.writeFile(path.join(dir, 'buildings.json'), JSON.stringify([{ id: '1', name: 'Sterling', lat: 41.3, lng: -72.9 }]));
   await fs.writeFile(path.join(dir, 'jwks.json'), JSON.stringify({ keys: [jwk] }));
@@ -98,6 +100,7 @@ test('server: anyone at Yale can look, sign-ins become viewers, admins set roles
       ...process.env, PORT: String(port), HOST: '127.0.0.1', DATA_DIR: dir, MAP_PASSWORD: 'pw',
       SESSION_SECRET: '', GOOGLE_CLIENT_ID: CLIENT_ID, PUBLIC_URL: 'https://map.example',
       GOOGLE_JWKS_FILE: path.join(dir, 'jwks.json'), ADMIN_EMAILS: 'boss@yale.edu',
+      DATABASE_URL: TEST_DB, SMTP_URL: '',
     },
     stdio: ['ignore', 'pipe', 'inherit'],
   });
@@ -206,10 +209,10 @@ test('server: anyone at Yale can look, sign-ins become viewers, admins set roles
   // Adding someone before they've signed in makes them whatever role is given.
   assert.equal((await put('later@yale.edu', { role: 'editor' })).status, 200);
   assert.equal((await signIn('later@yale.edu')).status, 302);
-  const saved = JSON.parse(await fs.readFile(path.join(dir, 'users.json'), 'utf8'));
-  assert.equal(saved['later@yale.edu'].role, 'editor');
-  assert.equal(saved['later@yale.edu'].addedBy, 'boss@yale.edu');
-  assert.ok(saved['later@yale.edu'].lastSignIn);
+  const saved = (await (await asBoss('/api/users')).json()).users.find(u => u.email === 'later@yale.edu');
+  assert.equal(saved.role, 'editor');
+  assert.equal(saved.addedBy, 'boss@yale.edu');
+  assert.ok(saved.lastSignIn);
 
   // Forgetting someone drops them from the list; signing in again brings them back as a viewer.
   assert.equal((await asBoss('/api/users/later%40yale.edu', { method: 'DELETE' })).status, 200);

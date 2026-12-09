@@ -1,10 +1,29 @@
 # docker compose up -d
 # Put GOOGLE_CLIENT_ID=... (and PUBLIC_URL=https://your.domain when not on
-# localhost) in a .env file next to this one (it's gitignored).
+# localhost) in a .env file next to this one (it's gitignored). For email, also
+# SMTP_URL=... and MAIL_FROM=... (see the README).
 services:
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: sussy
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-sussy}
+      POSTGRES_DB: sussy
+    volumes:
+      - pg:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U sussy -d sussy"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
   sussy-map:
     build: .
     restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
     ports:
       # Only on localhost: put a reverse proxy with HTTPS in front, and set
       # COOKIE_SECURE=1 there. For a quick LAN test, use "3000:3000" instead.
@@ -15,8 +34,12 @@ services:
       PUBLIC_URL: ${PUBLIC_URL:-http://localhost:3000}
       ADMIN_EMAILS: ${ADMIN_EMAILS:-a.x.park@yale.edu}
       COOKIE_SECURE: ${COOKIE_SECURE:-0}
+      DATABASE_URL: postgres://sussy:${POSTGRES_PASSWORD:-sussy}@db:5432/sussy
+      SMTP_URL: ${SMTP_URL:-}
+      MAIL_FROM: ${MAIL_FROM:-}
     volumes:
       - data:/data
 
 volumes:
   data:
+  pg:

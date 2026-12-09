@@ -1,5 +1,5 @@
 {
-  description = "A Sussy Baka's Guide to Yale: a Yale-only map with shared nicknames and notes";
+  description = "A Sussy Baka's Guide to Yale: a Yale-only map with shared nicknames, notes and plans";
 
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixpkgs-unstable";
 
@@ -15,34 +15,43 @@
       forAllSystems = f: nixpkgs.lib.genAttrs systems (system: f nixpkgs.legacyPackages.${system});
     in
     {
-      # No npm dependencies, so this is just Node plus the source.
-      #   sussy-map          the server (needs GOOGLE_CLIENT_ID and DATA_DIR)
+      # Node, the source, and one npm dependency (pg, the Postgres driver).
+      #   sussy-map          the server (needs GOOGLE_CLIENT_ID, DATA_DIR and Postgres)
       #   sussy-map-import   copy the building data from map.yale.edu into DATA_DIR
       #   sussy-map-google-keys  save Google's sign-in keys into DATA_DIR
+      #   sussy-map-send-mail    send the email waiting in the outbox
       packages = forAllSystems (pkgs: {
-        default = pkgs.stdenvNoCC.mkDerivation {
+        default = pkgs.buildNpmPackage {
           pname = "sussy-map";
           version = "1.0.0";
           src = pkgs.lib.fileset.toSource {
             root = ./.;
             fileset = pkgs.lib.fileset.unions [
               ./package.json
+              ./package-lock.json
               ./server.js
               ./google.js
+              ./db.js
+              ./mail.js
               ./public
               ./scripts
             ];
           };
+          # After changing package-lock.json: nix run nixpkgs#prefetch-npm-deps -- package-lock.json
+          npmDepsHash = "sha256-LmAebNblSHIGWQU4onk64QQ1KOI4/sMXETaNlZDky5E=";
+          dontNpmBuild = true;
           nativeBuildInputs = [ pkgs.makeWrapper ];
           installPhase = ''
             mkdir -p $out/share/sussy-map $out/bin
-            cp -r package.json server.js google.js public scripts $out/share/sussy-map/
+            cp -r package.json server.js google.js db.js mail.js public scripts node_modules $out/share/sussy-map/
             makeWrapper ${pkgs.lib.getExe pkgs.nodejs} $out/bin/sussy-map \
               --add-flags $out/share/sussy-map/server.js
             makeWrapper ${pkgs.lib.getExe pkgs.nodejs} $out/bin/sussy-map-import \
               --add-flags $out/share/sussy-map/scripts/import-yale.mjs
             makeWrapper ${pkgs.lib.getExe pkgs.nodejs} $out/bin/sussy-map-google-keys \
               --add-flags $out/share/sussy-map/scripts/google-keys.mjs
+            makeWrapper ${pkgs.lib.getExe pkgs.nodejs} $out/bin/sussy-map-send-mail \
+              --add-flags $out/share/sussy-map/scripts/send-mail.mjs
           '';
           meta.mainProgram = "sussy-map";
         };
@@ -61,7 +70,10 @@
       # Yale sign-in needs no back-channel to Google: Google posts a signed ID
       # token through the browser, and the server checks it against those keys.
       #
-      # Nicknames and notes live in /var/lib/private/sussy-map/edits.json.
+      # Nicknames, notes, groups and plans live in Postgres (database and role
+      # "sussy-map", over the local Unix socket with peer auth: no password).
+      # Email goes out from its own unit (sussy-map-send-mail), which has network;
+      # the server only queues it in the database.
       nixosModules.default =
         {
           config,
@@ -72,6 +84,12 @@
         let
           cfg = config.services.sussy-map;
           dataDir = "/var/lib/sussy-map";
+          # Postgres over its Unix socket; the DynamicUser "sussy-map" is the role (peer auth).
+          pgEnv = {
+            PGHOST = "/run/postgresql";
+            PGUSER = "sussy-map";
+            PGDATABASE = "sussy-map";
+          };
 
           # Shared by both units: a throwaway user that can only write its own folder.
           sandbox = {
@@ -141,7 +159,8 @@
               type = lib.types.str;
               default = "/var/lib/secrets/sussy-map.env";
               description = ''
-                File with GOOGLE_CLIENT_ID=... (and optionally ADMIN_EMAILS=...).
+                File with GOOGLE_CLIENT_ID=... (and optionally ADMIN_EMAILS=...),
+                plus SMTP_URL=... and MAIL_FROM=... for email.
                 If it doesn't exist, an empty one is made to fill in; then
                 restart sussy-map.
               '';
@@ -149,6 +168,42 @@
           };
 
           config = lib.mkIf cfg.enable {
+            services.postgresql = {
+              enable = true;
+              ensureDatabases = [ "sussy-map" ];
+              ensureUsers = [
+                {
+                  name = "sussy-map";
+                  ensureDBOwnership = true;
+                }
+              ];
+            };
+
+            # Sends queued email (group adds, shared plans) every minute. The only
+            # unit with both the database and the network.
+            systemd.services.sussy-map-send-mail = {
+              description = "Send email for A Sussy Baka's Guide to Yale";
+              after = [
+                "network-online.target"
+                "postgresql.service"
+                "sussy-map-secret.service"
+              ];
+              wants = [ "network-online.target" ];
+              requires = [ "postgresql.service" ];
+              startAt = "minutely";
+              environment = pgEnv;
+              serviceConfig = sandbox // {
+                Type = "oneshot";
+                EnvironmentFile = cfg.environmentFile;
+                ExecStart = "${cfg.package}/bin/sussy-map-send-mail";
+                RestrictAddressFamilies = [
+                  "AF_INET"
+                  "AF_INET6"
+                  "AF_UNIX"
+                ];
+              };
+            };
+
             # Kept outside the repo. The session secret is made by the server
             # itself, in the state folder.
             systemd.services.sussy-map-secret = {
@@ -161,7 +216,7 @@
                 if [ ! -f ${cfg.environmentFile} ]; then
                   install -d -m 700 "$(dirname ${cfg.environmentFile})"
                   umask 077
-                  printf '# Google OAuth client ID for Yale sign-in (see the sussy-map README)\n# GOOGLE_CLIENT_ID=\n' > ${cfg.environmentFile}
+                  printf '# Google OAuth client ID for Yale sign-in (see the sussy-map README)\n# GOOGLE_CLIENT_ID=\n# Email (see the README): SMTP_URL=smtps://user:pass@smtp.example.com:465\n# MAIL_FROM=Sussy Map <map@example.com>\n' > ${cfg.environmentFile}
                 fi
               '';
             };
@@ -229,12 +284,14 @@
               requires = [
                 "sussy-map.socket"
                 "sussy-map-secret.service"
+                "postgresql.service"
               ];
               wants = [
                 "sussy-map-import.service"
                 "sussy-map-google-keys.service"
               ];
               after = [
+                "postgresql.service"
                 "sussy-map.socket"
                 "sussy-map-secret.service"
                 "sussy-map-import.service"
@@ -245,13 +302,16 @@
                 COOKIE_SECURE = "1";
                 PUBLIC_URL = cfg.url;
                 GOOGLE_JWKS_FILE = "${dataDir}/google-jwks.json";
-              };
+                # The server has no network: sussy-map-send-mail sends.
+                MAIL_IN_SERVER = "0";
+              } // pgEnv;
               serviceConfig = sandbox // {
                 EnvironmentFile = cfg.environmentFile;
                 ExecStart = lib.getExe cfg.package;
                 Restart = "on-failure";
                 RestartSec = 5;
-                # No network at all: the socket comes in from systemd.
+                # No network at all: the socket comes in from systemd, and
+                # Postgres is a Unix socket too.
                 PrivateNetwork = true;
                 IPAddressDeny = "any";
                 RestrictAddressFamilies = [ "AF_UNIX" ];

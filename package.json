@@ -2,13 +2,18 @@
   "name": "campus-nickname-map",
   "version": "1.0.0",
   "private": true,
-  "description": "Password-protected campus map with shared building nicknames and notes",
+  "description": "Yale campus map with shared building nicknames, notes, groups and plans",
   "type": "module",
-  "engines": { "node": ">=18" },
+  "engines": {
+    "node": ">=18"
+  },
   "scripts": {
     "start": "node server.js",
     "import": "node scripts/import-yale.mjs",
     "google-keys": "node scripts/google-keys.mjs",
-    "test": "node --test"
+    "test": "node --test --test-concurrency=1 'test/*.test.mjs'"
+  },
+  "dependencies": {
+    "pg": "^8.23.1"
   }
 }

@@ -1,20 +1,21 @@
-// Zero-dependency server: Yale sign-in (CAS, through Google), static files, and
-// a JSON API for building nicknames and notes. Data lives in ./data/*.json.
-// Any Yale account can look; admins make people editors (users.json).
+// Server: Yale sign-in (CAS, through Google), static files, and a JSON API for
+// building nicknames and notes, groups, and who'll be where when.
+// Everything people make is in Postgres (db.js); building data is in DATA_DIR.
+// Any Yale account can look; admins make people editors.
 import http from 'node:http';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import * as google from './google.js';
+import * as db from './db.js';
+import { drainOutbox } from './mail.js';
 
 const ROLES = ['viewer', 'editor', 'admin'];
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC_DIR = path.join(ROOT, 'public');
 const DATA_DIR = process.env.DATA_DIR || path.join(ROOT, 'data');
 const BUILDINGS_FILE = path.join(DATA_DIR, 'buildings.json');
-const EDITS_FILE = path.join(DATA_DIR, 'edits.json');
-const USERS_FILE = path.join(DATA_DIR, 'users.json');
 
 const PORT = Number(process.env.PORT || 3000);
 const HOST = process.env.HOST || undefined; // e.g. 127.0.0.1 behind a reverse proxy
@@ -30,6 +31,15 @@ const GOOGLE_REDIRECT = PUBLIC_URL + '/auth/google/callback';
 // Admins can always edit and manage who else can. More can be added in the app.
 const ADMIN_EMAILS = new Set((process.env.ADMIN_EMAILS ?? 'a.x.park@yale.edu')
   .split(/[\s,]+/).map(e => e.trim().toLowerCase()).filter(Boolean));
+// Email: queued in Postgres, sent over SMTP_URL (see mail.js). With
+// MAIL_IN_SERVER=0 the server only queues, and scripts/send-mail.mjs sends.
+const SMTP_URL = process.env.SMTP_URL || '';
+const MAIL_FROM = process.env.MAIL_FROM || '';
+const MAIL_IN_SERVER = process.env.MAIL_IN_SERVER !== '0';
+// Per person per day, so nobody can use the map to spam Yale inboxes.
+const MAX_VISITS_PER_DAY = 30;
+const MAX_ADDS_PER_DAY = 100;
+const TZ = 'America/New_York';
 const getGoogleKey = process.env.GOOGLE_JWKS_FILE ? google.fileKeySource(process.env.GOOGLE_JWKS_FILE)
   : google.httpKeySource();
 
@@ -99,63 +109,62 @@ function readOidcCookie(req) {
 }
 
 // ---------- data ----------
-async function readJson(file, fallback) {
-  try { return JSON.parse(await fs.readFile(file, 'utf8')); }
-  catch (e) { if (e.code === 'ENOENT') return fallback; throw e; }
-}
+const pool = db.connect();
 let buildings = [];
-let edits = {};
-// Everyone who has signed in, or been added by an admin:
-// { "netid@yale.edu": { role: "viewer" | "editor" | "admin", addedBy, addedAt, lastSignIn } }.
-// ADMIN_EMAILS are always admins.
-let users = {};
 async function loadData() {
   await fs.mkdir(DATA_DIR, { recursive: true });
-  buildings = await readJson(BUILDINGS_FILE, []);
-  edits = await readJson(EDITS_FILE, {});
-  users = await readJson(USERS_FILE, {});
-  // Older lists were editors only, with an admin flag.
-  for (const u of Object.values(users)) if (!ROLES.includes(u.role)) { u.role = u.admin ? 'admin' : 'editor'; delete u.admin; }
-  // Notes used to be a list of separate notes; those are dropped.
-  for (const e of Object.values(edits)) if (typeof e.notes !== 'string') { e.notes = ''; e.notesUpdatedAt = ''; }
-  console.log(`Loaded ${buildings.length} buildings, edits for ${Object.keys(edits).length}.`);
+  try { buildings = JSON.parse(await fs.readFile(BUILDINGS_FILE, 'utf8')); }
+  catch (e) { if (e.code !== 'ENOENT') throw e; }
+  await db.migrate(pool);
+  await db.importJsonFiles(pool, DATA_DIR);
+  console.log(`Loaded ${buildings.length} buildings; Postgres ready.`);
   if (!buildings.length) console.warn('No buildings yet: run `npm run import` to fetch them.');
 }
-// Serialize writes and write atomically so a crash never leaves half a file.
-let writeChain = Promise.resolve();
-function saveEdits() {
-  writeChain = writeChain.then(async () => {
-    const tmp = EDITS_FILE + '.tmp';
-    await fs.writeFile(tmp, JSON.stringify(edits, null, 2));
-    await fs.rename(tmp, EDITS_FILE);
-  });
-  return writeChain;
+// ADMIN_EMAILS are always admins; anyone else is what the users table says (viewer if absent).
+async function roleOf(email) {
+  if (ADMIN_EMAILS.has(email)) return 'admin';
+  return (await db.getUser(pool, email))?.role || 'viewer';
 }
-let usersChain = Promise.resolve();
-function saveUsers() {
-  usersChain = usersChain.then(async () => {
-    const tmp = USERS_FILE + '.tmp';
-    await fs.writeFile(tmp, JSON.stringify(users, null, 2));
-    await fs.rename(tmp, USERS_FILE);
-  });
-  return usersChain;
-}
-const roleOf = email => ADMIN_EMAILS.has(email) ? 'admin'
-  : Object.hasOwn(users, email || '') ? users[email].role : 'viewer';
-const isAdmin = email => roleOf(email) === 'admin';
-const canEdit = email => roleOf(email) !== 'viewer';
 const YALE_EMAIL = /^[a-z0-9._%+-]+@yale\.edu$/;
-function userList() {
-  const all = new Set([...ADMIN_EMAILS, ...Object.keys(users)]);
+async function userList() {
+  const rows = new Map((await db.allUsers(pool)).map(u => [u.email, u]));
+  const all = new Set([...ADMIN_EMAILS, ...rows.keys()]);
   return [...all].sort().map(email => ({
-    email, role: roleOf(email), fixed: ADMIN_EMAILS.has(email),
-    addedBy: users[email]?.addedBy || '', addedAt: users[email]?.addedAt || '',
-    lastSignIn: users[email]?.lastSignIn || '',
+    email, role: ADMIN_EMAILS.has(email) ? 'admin' : rows.get(email).role, fixed: ADMIN_EMAILS.has(email),
+    addedBy: rows.get(email)?.addedBy || '', addedAt: rows.get(email)?.addedAt || '',
+    lastSignIn: rows.get(email)?.lastSignIn || '',
   }));
 }
-const buildingIds = () => new Set(buildings.map(b => String(b.id)));
-function editFor(id) {
-  return edits[id] || (edits[id] = { nickname: '', notes: '', notesUpdatedAt: '' });
+const buildingById = id => buildings.find(b => String(b.id) === String(id));
+
+// ---------- email ----------
+const fmt = opts => d => new Intl.DateTimeFormat('en-US', { timeZone: TZ, ...opts }).format(d);
+const fmtWhen = fmt({ weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+const fmtClock = fmt({ hour: 'numeric', minute: '2-digit' });
+const fmtDay = fmt({ year: 'numeric', month: 'numeric', day: 'numeric' });
+function visitEmail(owner, place, b, start, end, note) {
+  const when = `${fmtWhen(start)} – ${fmtDay(start) === fmtDay(end) ? fmtClock(end) : fmtWhen(end)}`;
+  return {
+    subject: `${owner} will be at ${place}, ${fmtWhen(start)}`,
+    body: `${owner} will be at ${place}\n${when} (New Haven time)\n` + (note ? `\n"${note}"\n` : '') +
+      `\nOn the map: ${PUBLIC_URL}/#b=${encodeURIComponent(b.id)}\n\n` +
+      `You got this because you're in a group with ${owner} on a sussy baka's guide to yale. ` +
+      `Leave the group under [groups] to stop these.\n`,
+  };
+}
+const groupAddEmail = (by, group) => ({
+  subject: `${by} added you to "${group}" on the sussy map`,
+  body: `${by} added you to the group "${group}" on a sussy baka's guide to yale. ` +
+    `People in it share when they'll be in which building, and you'll get an email when they do.\n\n` +
+    `See it, or leave, under [groups]: ${PUBLIC_URL}/#groups\n`,
+});
+let draining = false;
+async function sendQueuedMail() {
+  if (!SMTP_URL || !MAIL_IN_SERVER || draining) return;
+  draining = true;
+  try { await drainOutbox(pool, { smtpUrl: SMTP_URL, from: MAIL_FROM }); }
+  catch (e) { console.error('sending mail:', e.message); }
+  finally { draining = false; }
 }
 
 // ---------- http helpers ----------
@@ -284,10 +293,7 @@ async function handle(req, res) {
         return send(res, 302, '', { Location: '/login?e=google', 'Set-Cookie': clear });
       }
       // Everyone who signs in shows up in [people], as a viewer until an admin says otherwise.
-      const now = new Date().toISOString();
-      users[email] ??= { role: 'viewer', addedBy: 'signed in', addedAt: now };
-      users[email].lastSignIn = now;
-      await saveUsers();
+      await db.recordSignIn(pool, email);
       return send(res, 302, '', {
         Location: '/', 'Set-Cookie': [clear, sessionCookie(makeToken(email), SESSION_DAYS * 86400)],
       });
@@ -306,14 +312,17 @@ async function handle(req, res) {
     return send(res, 302, '', { Location: '/login' });
   }
 
+  const role = await roleOf(session.email);
+  const isAdmin = role === 'admin', canEdit = role !== 'viewer';
+
   if (p === '/api/me' && req.method === 'GET') {
-    return json(res, 200, { email: session.email, role: roleOf(session.email), admin: isAdmin(session.email), editor: canEdit(session.email) });
+    return json(res, 200, { email: session.email, role, admin: isAdmin, editor: canEdit });
   }
 
   // Admins see everyone and set their roles.
   if (p === '/api/users' || p.startsWith('/api/users/')) {
-    if (!isAdmin(session.email)) return json(res, 403, { error: 'Admins only' });
-    if (p === '/api/users' && req.method === 'GET') return json(res, 200, { users: userList() });
+    if (!isAdmin) return json(res, 403, { error: 'Admins only' });
+    if (p === '/api/users' && req.method === 'GET') return json(res, 200, { users: await userList() });
     let email;
     try { email = decodeURIComponent(p.slice('/api/users/'.length)).trim().toLowerCase(); }
     catch { return json(res, 400, { error: 'Bad email' }); }
@@ -323,24 +332,18 @@ async function handle(req, res) {
     if (req.method === 'PUT') {
       const body = await readJsonBody(req);
       if (!ROLES.includes(body.role)) return json(res, 400, { error: 'Role must be viewer, editor or admin' });
-      users[email] = {
-        ...users[email],
-        role: body.role,
-        addedBy: users[email]?.addedBy || session.email,
-        addedAt: users[email]?.addedAt || new Date().toISOString(),
-      };
-      await saveUsers();
-      return json(res, 200, { users: userList() });
+      await db.setRole(pool, email, body.role, session.email);
+      return json(res, 200, { users: await userList() });
     }
     if (req.method === 'DELETE') {
-      delete users[email];
-      await saveUsers();
-      return json(res, 200, { users: userList() });
+      await db.forgetUser(pool, email);
+      return json(res, 200, { users: await userList() });
     }
     return json(res, 405, { error: 'Method not allowed' });
   }
 
   if (p === '/api/buildings' && req.method === 'GET') {
+    const edits = await db.allEdits(pool);
     return json(res, 200, {
       buildings: buildings.map(b => ({
         ...b,
@@ -354,26 +357,140 @@ async function handle(req, res) {
   const m = p.match(/^\/api\/buildings\/([^/]+)\/(nickname|notes)$/);
   if (m) {
     const [, id, kind] = m;
-    if (!buildingIds().has(id)) return json(res, 404, { error: 'Unknown building' });
+    if (!buildingById(id)) return json(res, 404, { error: 'Unknown building' });
     if (req.method !== 'PUT') return json(res, 405, { error: 'Method not allowed' });
-    if (!canEdit(session.email)) return json(res, 403, { error: 'Viewers can only look. Ask an admin to make you an editor.' });
+    if (!canEdit) return json(res, 403, { error: 'Viewers can only look. Ask an admin to make you an editor.' });
     const body = await readJsonBody(req);
-    const e = editFor(id);
 
     if (kind === 'nickname') {
-      e.nickname = String(body.nickname ?? '').trim().slice(0, 100);
-      await saveEdits();
-      return json(res, 200, { nickname: e.nickname });
+      const nickname = String(body.nickname ?? '').trim().slice(0, 100);
+      await db.setNickname(pool, id, nickname);
+      return json(res, 200, { nickname });
     }
     // Notes: one markdown document per building. If someone else saved since
     // this client loaded it, refuse and send theirs back instead of overwriting.
-    if ((body.baseUpdatedAt ?? '') !== (e.notesUpdatedAt ?? '')) {
-      return json(res, 409, { error: 'Someone else edited these notes', notes: e.notes, notesUpdatedAt: e.notesUpdatedAt });
+    const notes = String(body.notes ?? '').replace(/\s+$/, '').slice(0, 50000);
+    const r = await db.saveNotes(pool, id, notes, String(body.baseUpdatedAt ?? ''));
+    if (!r.ok) return json(res, 409, { error: 'Someone else edited these notes', notes: r.notes, notesUpdatedAt: r.notesUpdatedAt });
+    return json(res, 200, { notes: r.notes, notesUpdatedAt: r.notesUpdatedAt });
+  }
+
+  // ---------- groups: anyone signed in (viewers too) ----------
+  // Anyone can make a group. Members add people, who are in right away (and
+  // get an email); anyone can leave; whoever made it can remove people,
+  // rename it and delete it.
+  //   GET    /api/groups                     groups I'm in
+  //   POST   /api/groups {name, members}     make one
+  //   PATCH  /api/groups/<id> {name}         rename (creator)
+  //   DELETE /api/groups/<id>                delete (creator)
+  //   POST   /api/groups/<id>/members {emails}
+  //   DELETE /api/groups/<id>/members/<email>   leave (yourself) or remove (creator)
+  const groupsReply = async (status = 200, extra = {}) =>
+    json(res, status, { groups: await db.groupsOf(pool, session.email), ...extra });
+  const cleanName = n => String(n ?? '').replace(/\s+/g, ' ').trim().slice(0, 60);
+  // Checks a list of addresses; returns [emails] or sends a 400 and returns null.
+  const emailList = list => {
+    if (!Array.isArray(list)) { json(res, 400, { error: 'Give a list of emails' }); return null; }
+    const emails = [...new Set(list.map(e => String(e).trim().toLowerCase()).filter(Boolean))];
+    const bad = emails.filter(e => !YALE_EMAIL.test(e) || e.length > 254);
+    if (bad.length) { json(res, 400, { error: `Use full @yale.edu addresses: ${bad.join(', ')}` }); return null; }
+    if (emails.length > db.MAX_GROUP_MEMBERS) { json(res, 400, { error: `Groups can have up to ${db.MAX_GROUP_MEMBERS} people` }); return null; }
+    return emails;
+  };
+  const underAddLimit = async n => n === 0 ||
+    await db.emailsQueuedSince(pool, session.email, 'group-add', new Date(Date.now() - 864e5)) + n <= MAX_ADDS_PER_DAY;
+
+  if (p === '/api/groups' && req.method === 'GET') return groupsReply();
+  if (p === '/api/groups' && req.method === 'POST') {
+    const body = await readJsonBody(req);
+    const name = cleanName(body.name);
+    if (!name) return json(res, 400, { error: 'Give the group a name' });
+    const emails = emailList(body.members ?? []);
+    if (!emails) return;
+    const others = emails.filter(e => e !== session.email);
+    if (!await underAddLimit(others.length)) return json(res, 429, { error: "That's a lot of people added today. Try tomorrow." });
+    const id = await db.createGroup(pool, session.email, name);
+    const added = await db.addMembers(pool, id, others, session.email, () => groupAddEmail(session.email, name));
+    sendQueuedMail();
+    return groupsReply(201, { id, added });
+  }
+  const gm = p.match(/^\/api\/groups\/(\d+)(?:\/members(?:\/([^/]+))?)?$/);
+  if (gm) {
+    const [, id, who] = gm;
+    const isMembers = p.includes('/members');
+    const g = await db.getGroup(pool, id);
+    // Groups you aren't in don't exist, as far as you can tell.
+    if (!g || !await db.isMember(pool, id, session.email)) return json(res, 404, { error: 'No such group' });
+    const creator = g.created_by === session.email;
+
+    if (!isMembers && req.method === 'PATCH') {
+      if (!creator) return json(res, 403, { error: 'Only whoever made the group can rename it' });
+      const name = cleanName((await readJsonBody(req)).name);
+      if (!name) return json(res, 400, { error: 'Give the group a name' });
+      await db.renameGroup(pool, id, name);
+      return groupsReply();
     }
-    e.notes = String(body.notes ?? '').replace(/\s+$/, '').slice(0, 50000);
-    e.notesUpdatedAt = new Date().toISOString();
-    await saveEdits();
-    return json(res, 200, { notes: e.notes, notesUpdatedAt: e.notesUpdatedAt });
+    if (!isMembers && req.method === 'DELETE') {
+      if (!creator) return json(res, 403, { error: 'Only whoever made the group can delete it' });
+      await db.deleteGroup(pool, id);
+      return groupsReply();
+    }
+    if (isMembers && !who && req.method === 'POST') {
+      const emails = emailList((await readJsonBody(req)).emails);
+      if (!emails) return;
+      if (!await underAddLimit(emails.length)) return json(res, 429, { error: "That's a lot of people added today. Try tomorrow." });
+      const added = await db.addMembers(pool, id, emails, session.email, () => groupAddEmail(session.email, g.name));
+      sendQueuedMail();
+      return groupsReply(200, { added });
+    }
+    if (isMembers && who && req.method === 'DELETE') {
+      let email;
+      try { email = decodeURIComponent(who).trim().toLowerCase(); }
+      catch { return json(res, 400, { error: 'Bad email' }); }
+      if (email !== session.email && !creator) return json(res, 403, { error: 'You can only remove yourself' });
+      await db.removeMember(pool, id, email);
+      return groupsReply();
+    }
+    return json(res, 405, { error: 'Method not allowed' });
+  }
+
+  // ---------- visits: "I'll be at <building> from <start> to <end>" ----------
+  // Seen by you and everyone in the groups you pick; each of them gets an email.
+  if (p === '/api/visits' && req.method === 'GET') {
+    return json(res, 200, { visits: await db.visitsFor(pool, session.email) });
+  }
+  if (p === '/api/visits' && req.method === 'POST') {
+    const body = await readJsonBody(req);
+    const b = buildingById(body.buildingId);
+    if (!b) return json(res, 400, { error: 'Unknown building' });
+    const start = new Date(body.start), end = new Date(body.end);
+    if (isNaN(start) || isNaN(end)) return json(res, 400, { error: 'Give a start and end time' });
+    if (end <= start) return json(res, 400, { error: 'The end has to be after the start' });
+    if (end - start > 24 * 3600e3) return json(res, 400, { error: 'Keep it under 24 hours' });
+    if (end <= Date.now()) return json(res, 400, { error: 'That time has already passed' });
+    if (start - Date.now() > 90 * 864e5) return json(res, 400, { error: 'Only up to 90 days ahead' });
+    const note = String(body.note ?? '').replace(/\s+/g, ' ').trim().slice(0, 280);
+    if (!Array.isArray(body.groupIds)) return json(res, 400, { error: 'groupIds must be a list' });
+    const groupIds = [...new Set(body.groupIds.map(String))];
+    const mine = new Set((await db.groupsOf(pool, session.email)).map(g => g.id));
+    if (groupIds.some(g => !mine.has(g))) return json(res, 400, { error: "You can only share with groups you're in" });
+    if (await db.visitsCreatedSince(pool, session.email, new Date(Date.now() - 864e5)) >= MAX_VISITS_PER_DAY) {
+      return json(res, 429, { error: "That's a lot of plans for one day. Try tomorrow." });
+    }
+    const nickname = (await db.allEdits(pool))[b.id]?.nickname;
+    const place = nickname ? `${nickname} (${b.name})` : b.name;
+    const r = await db.addVisit(pool, {
+      owner: session.email, buildingId: String(b.id), start, end, note, groupIds,
+      email: visitEmail(session.email, place, b, start, end, note),
+    });
+    sendQueuedMail();
+    return json(res, 201, r);
+  }
+  const vm = p.match(/^\/api\/visits\/(\d+)$/);
+  if (vm) {
+    if (req.method !== 'DELETE') return json(res, 405, { error: 'Method not allowed' });
+    if (!await db.deleteVisit(pool, session.email, vm[1])) return json(res, 404, { error: 'No such plan of yours' });
+    return json(res, 200, { ok: true });
   }
 
   if (p.startsWith('/api/')) return json(res, 404, { error: 'Not found' });
@@ -383,6 +500,14 @@ async function handle(req, res) {
 
 await loadData();
 console.log(`Yale sign-in: ${GOOGLE_REDIRECT}, admins ${[...ADMIN_EMAILS].join(', ') || '(none)'}.`);
+if (SMTP_URL && MAIL_IN_SERVER) {
+  if (!MAIL_FROM) console.warn('Set MAIL_FROM (e.g. "Sussy Map <map@example.com>") for outgoing email.');
+  setInterval(sendQueuedMail, 30e3).unref();
+  sendQueuedMail();
+} else if (MAIL_IN_SERVER) {
+  console.warn('No SMTP_URL: emails wait in the outbox until it is set.');
+}
+setInterval(() => db.pruneOldVisits(pool).catch(e => console.error(e.message)), 3600e3).unref();
 const server = http.createServer((req, res) => {
   handle(req, res).catch(err => {
     if (!err.status) console.error(err);
