@@ -1,4 +1,4 @@
-# A Sussy Baka's Guide to Yale: the Next.js app, built, on Node.
+# Sussy Map: the Next.js app, built, on Node.
 # Needs a Postgres database: compose.yml starts one alongside.
 #   docker build -t sussy-map .
 #   docker run -d -p 3000:3000 -v sussy-map-data:/data -e GOOGLE_CLIENT_ID=... -e DATABASE_URL=postgres://... sussy-map

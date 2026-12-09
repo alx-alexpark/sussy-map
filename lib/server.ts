@@ -143,13 +143,13 @@ export function visitEmail(owner: string, place: string, b: Building, start: Dat
     subject: `${owner} will be at ${place}, ${fmtWhen(start)}`,
     body: `${owner} will be at ${place}\n${when} (New Haven time)\n` + (note ? `\n"${note}"\n` : '') +
       `\nOn the map: ${PUBLIC_URL}/#b=${encodeURIComponent(b.id)}\n\n` +
-      `You got this because you're in a group with ${owner} on a sussy baka's guide to yale. ` +
+      `You got this because you're in a group with ${owner} on sussy map. ` +
       `Leave the group under [groups] to stop these.\n`,
   };
 }
 export const groupAddEmail = (by: string, group: string) => ({
-  subject: `${by} added you to "${group}" on the sussy map`,
-  body: `${by} added you to the group "${group}" on a sussy baka's guide to yale. ` +
+  subject: `${by} added you to "${group}" on sussy map`,
+  body: `${by} added you to the group "${group}" on sussy map. ` +
     `People in it share when they'll be in which building, and you'll get an email when they do.\n\n` +
     `See it, or leave, under [groups]: ${PUBLIC_URL}/#groups\n`,
 });

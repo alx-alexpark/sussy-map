@@ -2,7 +2,7 @@ import type { Metadata } from 'next';
 import { connection } from 'next/server';
 
 export const metadata: Metadata = {
-  title: "A Sussy Baka's Guide to Yale",
+  title: "Sussy Map",
 };
 
 export default async function RootLayout({ children }: { children: React.ReactNode }) {

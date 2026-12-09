@@ -1,5 +1,5 @@
 {
-  description = "A Sussy Baka's Guide to Yale: a Yale-only map with shared nicknames, notes and plans";
+  description = "Sussy Map: a Yale-only map with shared nicknames, notes and plans";
 
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixpkgs-unstable";
 
@@ -139,7 +139,7 @@
         in
         {
           options.services.sussy-map = {
-            enable = lib.mkEnableOption "A Sussy Baka's Guide to Yale";
+            enable = lib.mkEnableOption "Sussy Map";
             package = lib.mkOption {
               type = lib.types.package;
               default = self.packages.${pkgs.stdenv.hostPlatform.system}.default;
@@ -195,7 +195,7 @@
             # Sends queued email (group adds, shared plans) every minute. The only
             # unit with both the database and the network.
             systemd.services.sussy-map-send-mail = {
-              description = "Send email for A Sussy Baka's Guide to Yale";
+              description = "Send email for Sussy Map";
               after = [
                 "network-online.target"
                 "postgresql.service"
@@ -238,7 +238,7 @@
             # needs the network. To refresh it later:
             #   rm /var/lib/private/sussy-map/buildings.json && systemctl restart sussy-map-import sussy-map
             systemd.services.sussy-map-import = {
-              description = "Download building data for A Sussy Baka's Guide to Yale";
+              description = "Download building data for Sussy Map";
               after = [ "network-online.target" ];
               wants = [ "network-online.target" ];
               unitConfig.ConditionPathExists = "!${dataDir}/buildings.json";
@@ -257,7 +257,7 @@
             # Google's public sign-in keys, for checking ID tokens. Google rotates
             # them every few weeks and publishes new ones well ahead of use.
             systemd.services.sussy-map-google-keys = {
-              description = "Download Google's sign-in keys for A Sussy Baka's Guide to Yale";
+              description = "Download Google's sign-in keys for Sussy Map";
               after = [ "network-online.target" ];
               wants = [ "network-online.target" ];
               startAt = "hourly";
@@ -280,7 +280,7 @@
             };
 
             systemd.sockets.sussy-map = {
-              description = "Socket for A Sussy Baka's Guide to Yale";
+              description = "Socket for Sussy Map";
               wantedBy = [ "sockets.target" ];
               listenStreams = [ cfg.socket ];
               socketConfig = {
@@ -292,7 +292,7 @@
             };
 
             systemd.services.sussy-map = {
-              description = "A Sussy Baka's Guide to Yale";
+              description = "Sussy Map";
               wantedBy = [ "multi-user.target" ];
               requires = [
                 "sussy-map.socket"

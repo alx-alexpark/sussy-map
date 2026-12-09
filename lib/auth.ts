@@ -30,7 +30,7 @@ const getGoogleKey = process.env.GOOGLE_JWKS_FILE ? google.fileKeySource(process
 const notYale = () => new APIError('BAD_REQUEST', { message: 'Use your @yale.edu address' });
 
 export const auth = betterAuth({
-  appName: "a sussy baka's guide to yale",
+  appName: "sussy map",
   baseURL: PUBLIC_URL,
   secret: authSecret(),
   database: pool,

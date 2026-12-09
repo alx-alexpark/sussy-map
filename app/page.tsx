@@ -15,7 +15,7 @@ export default async function MapPage() {
     <>
       <aside id="sidebar">
         <header>
-          <h1>a sussy baka&apos;s guide to yale</h1>
+          <h1>sussy map</h1>
           <form method="post" action="/logout">
             <button id="openGroups" type="button" className="btn">[groups]</button>
             <button id="openPeople" type="button" className="btn dim" hidden={!me.isAdmin}>[people]</button>

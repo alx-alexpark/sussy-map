@@ -1,4 +1,4 @@
-# A Sussy Baka's Guide to Yale
+# Sussy Map
 
 A map of Yale's buildings where your group can give buildings nicknames and
 leave notes on them. Anyone with a Yale NetID can sign in and look; people on
