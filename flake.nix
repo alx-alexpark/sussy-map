@@ -15,7 +15,7 @@
       forAllSystems = f: nixpkgs.lib.genAttrs systems (system: f nixpkgs.legacyPackages.${system});
     in
     {
-      # Node, the source, and one npm dependency (pg, the Postgres driver).
+      # The Next.js app, built, on Node.
       #   sussy-map          the server (needs GOOGLE_CLIENT_ID, DATA_DIR and Postgres)
       #   sussy-map-import   copy the building data from map.yale.edu into DATA_DIR
       #   sussy-map-google-keys  save Google's sign-in keys into DATA_DIR
@@ -23,35 +23,45 @@
       packages = forAllSystems (pkgs: {
         default = pkgs.buildNpmPackage {
           pname = "sussy-map";
-          version = "1.0.0";
+          version = "2.0.0";
           src = pkgs.lib.fileset.toSource {
             root = ./.;
             fileset = pkgs.lib.fileset.unions [
               ./package.json
               ./package-lock.json
-              ./server.js
-              ./google.js
-              ./db.js
-              ./mail.js
+              ./tsconfig.json
+              ./next.config.mjs
+              ./server.mjs
+              ./proxy.ts
+              ./instrumentation.ts
+              ./app
+              ./lib
               ./public
               ./scripts
             ];
           };
           # After changing package-lock.json: nix run nixpkgs#prefetch-npm-deps -- package-lock.json
-          npmDepsHash = "sha256-LmAebNblSHIGWQU4onk64QQ1KOI4/sMXETaNlZDky5E=";
-          dontNpmBuild = true;
+          npmDepsHash = "sha256-j83j/gpYvdvw68NP3dV04EJl5wuhxk/6Q9FLDSUGjs0=";
+          env.NEXT_TELEMETRY_DISABLED = "1";
           nativeBuildInputs = [ pkgs.makeWrapper ];
           installPhase = ''
+            runHook preInstall
+            npm prune --omit=dev
+            rm -rf .next/cache
             mkdir -p $out/share/sussy-map $out/bin
-            cp -r package.json server.js google.js db.js mail.js public scripts node_modules $out/share/sussy-map/
+            cp -r package.json next.config.mjs server.mjs .next lib public scripts node_modules $out/share/sussy-map/
+            # The app's folder is read-only, so run it from there.
             makeWrapper ${pkgs.lib.getExe pkgs.nodejs} $out/bin/sussy-map \
-              --add-flags $out/share/sussy-map/server.js
+              --chdir $out/share/sussy-map \
+              --set NEXT_TELEMETRY_DISABLED 1 \
+              --add-flags $out/share/sussy-map/server.mjs
             makeWrapper ${pkgs.lib.getExe pkgs.nodejs} $out/bin/sussy-map-import \
               --add-flags $out/share/sussy-map/scripts/import-yale.mjs
             makeWrapper ${pkgs.lib.getExe pkgs.nodejs} $out/bin/sussy-map-google-keys \
               --add-flags $out/share/sussy-map/scripts/google-keys.mjs
             makeWrapper ${pkgs.lib.getExe pkgs.nodejs} $out/bin/sussy-map-send-mail \
               --add-flags $out/share/sussy-map/scripts/send-mail.mjs
+            runHook postInstall
           '';
           meta.mainProgram = "sussy-map";
         };
@@ -159,8 +169,11 @@
               type = lib.types.str;
               default = "/var/lib/secrets/sussy-map.env";
               description = ''
-                File with GOOGLE_CLIENT_ID=... (and optionally ADMIN_EMAILS=...),
-                plus SMTP_URL=... and MAIL_FROM=... for email.
+                File with GOOGLE_CLIENT_ID=... (and optionally ADMIN_EMAILS=...,
+                and SUSSY_PASSPHRASE=... for the anonymous view-only /sussylogin),
+                plus SMTP_URL=... and MAIL_FROM=... for email. Leave out
+                GOOGLE_CLIENT_SECRET: the server has no network, so it can't
+                trade a code for tokens; sign-in uses the ID-token flow.
                 If it doesn't exist, an empty one is made to fill in; then
                 restart sussy-map.
               '';

@@ -9,18 +9,26 @@ People can also make **groups** and say when they'll be in a building
 ("Bass, 2–4pm, come say hi"). Everyone in the groups they pick sees it on the
 map and gets an email.
 
-Needs Node 18 or newer and Postgres. The only npm dependency is `pg`.
+It's a Next.js app (App Router) with [Better Auth](https://better-auth.com) for
+sign-in and sessions. Needs Node 20.9 or newer and Postgres.
 
 ## Setup
 
 ```bash
 npm install
-createdb sussy                      # any Postgres database you can reach
+createdb sussy                      # any Postgres database you can reach, or:
+# docker run -d --name sussy-map-pg -e POSTGRES_USER=sussy -e POSTGRES_PASSWORD=sussy -p 127.0.0.1:55432:5432 postgres:17-alpine
 npm run import                      # copy building data from map.yale.edu into data/buildings.json
+npm run build
 DATABASE_URL=postgres:///sussy GOOGLE_CLIENT_ID='…apps.googleusercontent.com' npm start   # see "Yale sign-in" below
 ```
 
-The server creates its tables on start. If `data/edits.json` or
+Settings can also go in a `.env` file (gitignored), which Next reads. `npm run dev`
+runs the development server instead.
+
+The server creates its tables on start, Better Auth's (`user`, `session`,
+`account`, `verification`) included; `npm run auth:migrate` (`auth migrate`)
+does the same for Better Auth's by hand. If `data/edits.json` or
 `data/users.json` exist from before Postgres, they're imported once (into empty
 tables) and renamed `*.imported`.
 
@@ -31,7 +39,9 @@ Then open http://localhost:3000.
 | Variable         | Default          | What it does |
 |------------------|------------------|--------------|
 | `GOOGLE_CLIENT_ID` | (required)     | Google OAuth client ID for Yale sign-in (see below). |
-| `PUBLIC_URL`     | `http://localhost:$PORT` | Where people reach the site; Google sends them back to `PUBLIC_URL/auth/google/callback`. |
+| `GOOGLE_CLIENT_SECRET` | (none)     | Optional. With it, Better Auth's usual code flow (callback `PUBLIC_URL/api/auth/callback/google`); without it, the no-secret ID-token flow (callback `PUBLIC_URL/auth/google/callback`). |
+| `SUSSY_PASSPHRASE` | (none: no back door) | Passphrase for `/sussylogin`, an anonymous view-only way in (see below). Make it long. |
+| `PUBLIC_URL`     | `http://localhost:$PORT` | Where people reach the site, used for sign-in callbacks and email links. (`BETTER_AUTH_URL` works too.) |
 | `ADMIN_EMAILS`   | `a.x.park@yale.edu` | Comma-separated Yale addresses that can always edit and manage who else can. |
 | `DATABASE_URL`   | (`PG*` variables) | Postgres to use, e.g. `postgres://user:pass@host/db`. Without it, the usual `PGHOST`, `PGDATABASE`, `PGUSER`, … apply. |
 | `SMTP_URL`       | (none: email waits) | Where to send email, e.g. `smtps://user:pass@smtp-relay.brevo.com:465`. See "Email". |
@@ -40,17 +50,25 @@ Then open http://localhost:3000.
 | `GOOGLE_JWKS_FILE` | (fetch from Google) | Read Google's public keys from this file instead of fetching them (for servers with no network). |
 | `PORT`           | `3000`           | Port to listen on. |
 | `HOST`           | all interfaces   | Address to listen on, e.g. `127.0.0.1` behind a proxy. |
-| `COOKIE_SECURE`  | off              | Set to `1` when serving over HTTPS (recommended in production). |
+| `COOKIE_SECURE`  | on when `PUBLIC_URL` is `https://` | `1` forces `Secure` cookies. |
 | `DATA_DIR`       | `./data`         | Where `buildings.json` (and the session secret) live. |
-| `SESSION_SECRET` | made once, in `DATA_DIR/session-secret` | Secret for signing login cookies. Changing it signs everyone out. |
+| `BETTER_AUTH_SECRET` | made once, in `DATA_DIR/session-secret` | Signs sessions (`openssl rand -hex 32`). The old name `SESSION_SECRET` still works. Changing it signs everyone out. |
 | `CATEGORY`       | `Buildings`      | (import only) Which map.yale.edu category to copy. |
 
 ## Yale sign-in
 
-The login page is just `[sign in with CAS]`. It goes
+The login page leads with `[sign in with CAS]`. It goes
 to Google with `hd=yale.edu`, and Google hands Yale accounts straight to Yale's
-CAS (NetID) page. The server then checks Google's signed ID token (signature,
-issuer, audience, expiry, nonce, `email_verified`, and `hd` = `yale.edu`).
+CAS (NetID) page. Better Auth then makes the session (`lib/auth.ts`).
+
+There are two ways that last step can work:
+
+- **With `GOOGLE_CLIENT_SECRET`**: Better Auth's usual flow. Google sends people
+  back to `/api/auth/callback/google` with a code, and the server trades it for
+  tokens, so the server has to be able to reach Google.
+- **Without it**: Google posts a signed ID token back through the browser. The
+  server checks it (signature, issuer, audience, expiry, nonce, `email_verified`,
+  and `hd` = `yale.edu`) and hands it to Better Auth's ID-token sign-in.
 
 Anyone with a Yale account can sign in and look. Only people on the list can
 change nicknames and notes. Admins (`ADMIN_EMAILS`, plus anyone made admin in
@@ -58,16 +76,32 @@ the app) see `[people]` in the sidebar, where they add and remove `@yale.edu`
 addresses and make other admins. Removing someone stops their edits right away.
 The list is in `data/users.json`.
 
-It uses the OpenID Connect implicit flow (`response_type=id_token`,
-`response_mode=form_post`), so there's no client secret and the server never
-calls Google except to fetch its public keys (or not at all, with
-`GOOGLE_JWKS_FILE`; `npm run google-keys` saves them to `data/google-jwks.json`).
+The no-secret flow is the OpenID Connect implicit flow (`response_type=id_token`,
+`response_mode=form_post`): the server never calls Google except to fetch its
+public keys (or not at all, with `GOOGLE_JWKS_FILE`; `npm run google-keys` saves
+them to `data/google-jwks.json`). The NixOS module uses it.
+
+Either way, only `@yale.edu` addresses get accounts. There are no passwords:
+Yale sign-in is the only way in.
+
+### `/sussylogin`
+
+To show the map to someone without a NetID, set `SUSSY_PASSPHRASE`. Then
+`/sussylogin` (linked from nowhere) takes that passphrase and signs them in
+anonymously. They can look at everything: buildings, nicknames, notes. They
+can't change anything, can't make or join groups or plans, so can't cause any
+email, and don't show up under `[people]`. Wrong guesses wait a second each, and
+after 10 in a minute it stops checking until the minute is up. Without the
+setting, the page is a 404. Changing the passphrase doesn't sign out anyone who
+already came in with the old one; changing `BETTER_AUTH_SECRET` does (everyone).
 
 To make a client: in Google Cloud console, APIs & Services → OAuth consent
 screen (External, scopes `openid` and `email`), then Credentials → Create
 credentials → OAuth client ID → Web application, with authorized redirect URI
 `<PUBLIC_URL>/auth/google/callback` (add `http://localhost:3000/auth/google/callback`
-for local testing). Only the client ID is needed.
+for local testing). With a client secret, the redirect URI is
+`<PUBLIC_URL>/api/auth/callback/google` instead. Put the secret in
+`GOOGLE_CLIENT_SECRET`.
 
 ## Groups and plans
 
@@ -111,8 +145,9 @@ login or password.
 
 - `data/buildings.json`: official building data (name, location, outline, address, description). Re-run `npm run import` to refresh it.
 - `data/buildings.raw.json`: the unmodified records from the import, for reference.
-- `data/session-secret`: signs login cookies. Made on first start.
-- Postgres: nicknames and markdown notes (`edits`), roles (`users`), `groups`
+- `data/session-secret`: signs sessions (unless `BETTER_AUTH_SECRET` is set). Made on first start.
+- Postgres: Better Auth's accounts and sessions (`user`, `account`,
+  `session`, `verification`), nicknames and markdown notes (`edits`), roles (`users`), `groups`
   and `group_members`, plans (`visits`, `visit_groups`; a week after they end
   they're deleted), and queued email (`outbox`). **Back this up** (`pg_dump`).
   Re-importing buildings never touches it.
@@ -121,8 +156,10 @@ login or password.
 
 ```bash
 npm test                                            # skips the server tests
-TEST_DATABASE_URL=postgres:///sussy_test npm test   # all of them. WIPES that database.
+npm run build && TEST_DATABASE_URL=postgres:///sussy_test npm test   # all of them. WIPES that database.
 ```
+
+The server tests run the built app (`server.mjs`), so build first.
 
 ## Nix
 
@@ -164,8 +201,13 @@ before the first start. `systemd-analyze security sussy-map` rates the service 0
 ## Docker
 
 ```bash
-echo 'GOOGLE_CLIENT_ID=...apps.googleusercontent.com' > .env
-docker compose up -d          # http://localhost:3000
+cat > .env <<END
+GOOGLE_CLIENT_ID=...apps.googleusercontent.com
+GOOGLE_CLIENT_SECRET=...
+BETTER_AUTH_SECRET=$(openssl rand -hex 32)
+PUBLIC_URL=https://map.example.com
+END
+docker compose up -d --build  # http://localhost:3000
 ```
 
 Or without compose:
@@ -178,10 +220,11 @@ docker run -d -p 3000:3000 -v sussy-map-data:/data -e GOOGLE_CLIENT_ID=... sussy
 Compose also starts Postgres (its data is in the `pg` volume; set
 `POSTGRES_PASSWORD` in `.env`). Add `SMTP_URL` and `MAIL_FROM` there for email.
 The container runs as the unprivileged `node` user. Building data lives in the
-`/data` volume and is downloaded on first start. Behind an HTTPS proxy, also set `COOKIE_SECURE=1` and `PUBLIC_URL`.
+`/data` volume and is downloaded on first start. Behind an HTTPS proxy, set `PUBLIC_URL` to the `https://` address.
 
 ## Hosting elsewhere
 
-Any host that runs Node and has Postgres works. Put it behind HTTPS and set
-`COOKIE_SECURE=1`, `PUBLIC_URL` and `DATABASE_URL`. Without a persistent disk,
-also set `SESSION_SECRET`, and buildings are re-downloaded on each deploy.
+Any host that runs Node and has Postgres works: `npm ci && npm run build`, then
+`npm start`. Put it behind HTTPS and set `PUBLIC_URL` and `DATABASE_URL`. Without
+a persistent disk, also set `BETTER_AUTH_SECRET`, and buildings are re-downloaded
+on each deploy.

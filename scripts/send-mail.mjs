@@ -2,8 +2,8 @@
 // server itself has no network (the NixOS module runs this every minute, with
 // MAIL_IN_SERVER=0 on the server). Needs SMTP_URL, MAIL_FROM and the database
 // settings (DATABASE_URL or PGHOST/PGDATABASE/...).
-import { connect, migrate } from '../db.js';
-import { drainOutbox } from '../mail.js';
+import { connect, migrate } from '../lib/db.js';
+import { drainOutbox } from '../lib/mail.js';
 
 const { SMTP_URL, MAIL_FROM } = process.env;
 if (!SMTP_URL || !MAIL_FROM) {

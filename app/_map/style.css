@@ -113,6 +113,8 @@ hr.dashed { border: 0; border-top: 1px dashed var(--faint); margin: 2px 0; width
 #panel[hidden], #people[hidden], #groups[hidden] { display: none; }
 /* people not on the list can look but not edit */
 body.readonly .edit-only { display: none !important; }
+body.anonymous #openGroups, body.anonymous #visitForm, body.anonymous #groups,
+body.anonymous .plans-only, body.anonymous #friends { display: none !important; }
 body.readonly #pNick { pointer-events: none; }
 #people, #groups { z-index: 1001; }
 #groups h2 { margin: 0 40px 4px 0; font-size: 16px; color: var(--accent); text-shadow: var(--glow); }

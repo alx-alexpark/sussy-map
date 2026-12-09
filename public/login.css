@@ -17,3 +17,10 @@ p { margin: 0 0 18px; text-align: center; }
   20%, 60% { transform: translateX(-8px); }
   40%, 80% { transform: translateX(8px); }
 }
+
+/* /sussylogin: just a prompt. */
+.sussy input {
+  font: inherit; color: #e4ece6; background: transparent; border: 0; outline: none;
+  border-bottom: 1px dashed #232b28; width: 16ch;
+}
+.sussy input:focus { border-bottom-color: #57f287; }

@@ -5,4 +5,4 @@ set -e
 if [ ! -s "$DATA_DIR/buildings.json" ]; then
   node scripts/import-yale.mjs
 fi
-exec node server.js
+exec node server.mjs

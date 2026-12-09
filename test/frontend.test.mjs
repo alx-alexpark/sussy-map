@@ -1,16 +1,13 @@
 // Front-end safety checks that run without a browser: the markdown renderer and
-// HTML escaper (run in a bare vm), and that no user text reaches an HTML sink raw.
+// HTML escaper, and that no user text reaches an HTML sink raw.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import vm from 'node:vm';
 import { fileURLToPath } from 'node:url';
+import { renderMarkdown, escapeHtml } from '../lib/markdown.js';
 
-const PUBLIC = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'public');
-const window = {};
-vm.runInNewContext(await fs.readFile(path.join(PUBLIC, 'markdown.js'), 'utf8'), { window });
-const { renderMarkdown, escapeHtml } = window;
+const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 test('escapeHtml leaves no markup', () => {
   assert.equal(escapeHtml(`<img src=x onerror="alert('1')">&`), '&lt;img src=x onerror=&quot;alert(&#39;1&#39;)&quot;&gt;&amp;');
@@ -18,18 +15,21 @@ test('escapeHtml leaves no markup', () => {
 });
 
 test('nicknames go into Leaflet tooltips escaped', async () => {
-  const app = await fs.readFile(path.join(PUBLIC, 'app.js'), 'utf8');
+  const app = await fs.readFile(path.join(ROOT, 'app', '_map', 'map.js'), 'utf8');
   const calls = [...app.matchAll(/(?<!un)bindTooltip\(([^,]+),/g)].map(m => m[1].trim());
   assert.ok(calls.length >= 2);
   for (const arg of calls) assert.equal(arg, 'tooltipOf(b)');
   assert.match(app, /const tooltipOf = b => escapeHtml\(displayName\(b\)\)/);
 });
 
-test('no inline scripts, so the CSP can forbid them', async () => {
-  for (const f of (await fs.readdir(PUBLIC)).filter(f => f.endsWith('.html'))) {
-    const html = await fs.readFile(path.join(PUBLIC, f), 'utf8');
-    assert.doesNotMatch(html, /<script(?![^>]*\ssrc=)[^>]*>/, f);
-    assert.doesNotMatch(html, /\son[a-z]+=/i, f);
+test('no inline scripts or raw HTML in the pages, so the CSP can forbid them', async () => {
+  const files = (await fs.readdir(path.join(ROOT, 'app'), { recursive: true })).filter(f => /\.(tsx|ts)$/.test(f));
+  assert.ok(files.length > 5);
+  for (const f of files) {
+    const src = await fs.readFile(path.join(ROOT, 'app', f), 'utf8');
+    assert.doesNotMatch(src, /dangerouslySetInnerHTML/, f);
+    // Hand-written HTML (the Google relay page) loads its script from a file, with the nonce.
+    for (const [tag] of src.matchAll(/<script\b[^>]*>/g)) assert.match(tag, /^<script nonce="\$\{nonce\}" src="\/[a-z]+\.js">$/, f);
   }
 });
 

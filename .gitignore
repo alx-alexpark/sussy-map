@@ -5,3 +5,8 @@ result-*
 # edits.json holds everyone's nicknames and notes. Neither belongs in git.
 data/
 .env
+
+# Next.js build output
+.next/
+next-env.d.ts
+*.tsbuildinfo

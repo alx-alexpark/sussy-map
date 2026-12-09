@@ -8,12 +8,9 @@ import fs from 'node:fs/promises';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
-import { spawn } from 'node:child_process';
-import { fileURLToPath } from 'node:url';
-import { buildMessage, sendMail } from '../mail.js';
+import { buildMessage, sendMail } from '../lib/mail.js';
 import { resetTestDatabase, TEST_DB } from './db-helper.mjs';
-
-const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
+import { BUILT, startServer, sessionCookie } from './server-helper.mjs';
 const CLIENT_ID = 'test-client.apps.googleusercontent.com';
 const { privateKey, publicKey } = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 });
 const jwk = { ...publicKey.export({ format: 'jwk' }), kid: 'k1', alg: 'RS256', use: 'sig' };
@@ -83,7 +80,7 @@ test('sendMail talks SMTP, and refuses plain text to a remote host without START
   assert.doesNotMatch(msg, /^Bcc:/m);
 });
 
-test('server: groups, plans, and the emails they send', { skip: !TEST_DB && 'set TEST_DATABASE_URL' }, async t => {
+test('server: groups, plans, and the emails they send', { skip: !TEST_DB ? 'set TEST_DATABASE_URL' : !BUILT && 'run `npm run build` first' }, async t => {
   await resetTestDatabase();
   const smtp = await fakeSmtp();
   t.after(() => smtp.close());
@@ -96,19 +93,12 @@ test('server: groups, plans, and the emails they send', { skip: !TEST_DB && 'set
   await fs.writeFile(path.join(dir, 'edits.json'), JSON.stringify({ 1: { nickname: 'SML', notes: 'quiet', notesUpdatedAt: '2026-01-01T00:00:00.000Z' } }));
   await fs.writeFile(path.join(dir, 'users.json'), JSON.stringify({ 'ed@yale.edu': { role: 'editor', addedBy: 'boss@yale.edu', addedAt: '2026-01-01T00:00:00.000Z' } }));
   await fs.writeFile(path.join(dir, 'jwks.json'), JSON.stringify({ keys: [jwk] }));
-  const port = 5000 + Math.floor(Math.random() * 1000);
-  const base = `http://127.0.0.1:${port}`;
-  const srv = spawn(process.execPath, [path.join(ROOT, 'server.js')], {
-    env: {
-      ...process.env, PORT: String(port), HOST: '127.0.0.1', DATA_DIR: dir, SESSION_SECRET: 's',
-      GOOGLE_CLIENT_ID: CLIENT_ID, PUBLIC_URL: 'https://map.example', GOOGLE_JWKS_FILE: path.join(dir, 'jwks.json'),
-      ADMIN_EMAILS: 'boss@yale.edu', DATABASE_URL: TEST_DB,
-      SMTP_URL: `smtp://127.0.0.1:${smtp.port}`, MAIL_FROM: 'Sussy Map <map@example.com>',
-    },
-    stdio: ['ignore', 'pipe', 'inherit'],
+  const base = await startServer(t, {
+    DATA_DIR: dir, SESSION_SECRET: 's'.repeat(32),
+    GOOGLE_CLIENT_ID: CLIENT_ID, PUBLIC_URL: 'https://map.example', GOOGLE_JWKS_FILE: path.join(dir, 'jwks.json'),
+    ADMIN_EMAILS: 'boss@yale.edu', DATABASE_URL: TEST_DB,
+    SMTP_URL: `smtp://127.0.0.1:${smtp.port}`, MAIL_FROM: 'Sussy Map <map@example.com>',
   });
-  t.after(() => srv.kill());
-  await new Promise(r => srv.stdout.on('data', d => String(d).includes('Map running') && r()));
 
   async function signIn(email) {
     const start = await fetch(base + '/auth/google', { redirect: 'manual' });
@@ -119,7 +109,7 @@ test('server: groups, plans, and the emails they send', { skip: !TEST_DB && 'set
       body: new URLSearchParams({ id_token: idToken(email, loc.searchParams.get('nonce')), state: loc.searchParams.get('state') }),
       headers: { 'Content-Type': 'application/x-www-form-urlencoded', Cookie: oidc },
     });
-    const cookie = res.headers.getSetCookie().map(c => c.split(';')[0]).find(c => /^map_session=./.test(c));
+    const cookie = sessionCookie(res);
     return async (method, p, body) => {
       const r = await fetch(base + p, {
         method, headers: { Cookie: cookie, ...(body && { 'Content-Type': 'application/json' }) },

@@ -1,8 +1,12 @@
 node_modules
+.next
 result
 result-*
 data
 .git
 .env
+.env.*
+.claude
+tests
 *.md
 flake.*
